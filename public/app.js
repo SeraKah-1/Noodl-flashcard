@@ -6,7 +6,7 @@ const main=$('#main'),modalRoot=$('#modalRoot');
 const uuid=()=>crypto.randomUUID();
 const safe=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const defaults={sound:true,haptics:true,timer:true,clues:true,reducedMotion:false,showSource:true};
-const state={route:'home',backend:'local',ownerId:'local',decks:[],folders:[],activeFolderId:null,reviews:[],media:[],visualBindings:[],queue:[],settings:{...defaults},session:null,modal:null,search:'',busy:false,prevReview:null,initialized:false};
+const state={route:'home',backend:'local',ownerId:'local',decks:[],folders:[],activeFolderId:null,reviews:[],media:[],visualBindings:[],queue:[],settings:{...defaults},session:null,modal:null,search:'',busy:false,prevReview:null,initialized:false,navTrail:[],syncing:false};
 let store=null,toastTimer=null,rafId=null;
 const mediaFallbackPending=new Map(),mediaFallbackFailed=new Set();
 function toast(message){const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3400);}
@@ -44,7 +44,7 @@ async function initialize(){
   if(cloud){state.backend=cloud.backend;const pending=state.queue.filter(q=>q.kind==='review').map(q=>q.payload);
    state.decks=cloud.data.decks||[];state.folders=cloud.data.folders||[];state.reviews=[...(cloud.data.reviews||[]),...pending.filter(p=>!(cloud.data.reviews||[]).some(x=>x.id===p.operationId)).map(p=>({...p,id:p.operationId,reviewedAt:p.reviewedAt||new Date().toISOString()}))];state.media=cloud.data.media||[];state.visualBindings=cloud.data.visualBindings||[];
   }else{state.backend='local';state.decks=cached.decks||[demoDeck(),procedureDemoDeck()];state.folders=cached.folders||[];state.reviews=cached.reviews||[];state.media=cached.media||[];state.visualBindings=cached.visualBindings||[];}
-  state.initialized=true;await persist();renderStatus();applySettings();navigate(location.hash.slice(1)||'home');
+  state.initialized=true;await persist();renderStatus();applySettings();navigate(location.hash.slice(1)==='player'?'review':location.hash.slice(1)||'home',{historyMode:'replace'});
   if(state.backend!=='local')void flushQueue();
  }catch(e){main.innerHTML=`<div class="empty"><h2>Data lokal tidak tersedia</h2><p>${safe(e.message)}</p><button class="button secondary" id="retryInit">Coba lagi</button></div>`;$('#retryInit')?.addEventListener('click',initialize);}
 }
@@ -52,12 +52,23 @@ function applySettings(){document.documentElement.dataset.reducedMotion=state.se
 function summary(){const cards=state.decks.flatMap(d=>d.cards||[]),now=new Date().toISOString();let due=0,studied=0;
  for(const card of cards){const r=replayReviews(state.reviews,card.id,now);if(r.due)due++;if(r.reviewCount)studied++;}
  return {decks:state.decks.length,cards:cards.length,due,studied};}
-function navigate(to){
+function navigate(to,{historyMode='push'}={}){
+ const valid=['home','library','review','settings','player'];if(!valid.includes(to))to='home';
+ if(to==='player'&&!state.session)to='review';
+ if(to!==state.route&&historyMode==='push')state.navTrail.push(state.route);
  if(state.session&&to!=='player')stopSession();
- const valid=['home','library','review','settings','player'];if(!valid.includes(to))to='home';state.route=to;document.body.classList.toggle('in-player',to==='player');
- if(to!=='player')history.replaceState(null,'','#'+to);
+ state.route=to;document.body.classList.toggle('in-player',to==='player');
+ if(historyMode==='push'&&location.hash!=='#'+to)history.pushState({noodl:true,route:to},'','#'+to);
+ else if(historyMode==='replace')history.replaceState({noodl:true,route:to},'','#'+to);
  $$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.nav===to));
- render();
+ updateBackButton();render();
+}
+function updateBackButton(){const back=$('#headerBack');if(!back)return;back.disabled=state.route==='home'&&!state.activeFolderId&&!state.modal&&!state.navTrail.length;}
+function backInApp(){
+ if(state.modal){closeModal();updateBackButton();return;}
+ if(state.route==='library'&&state.activeFolderId){const path=folderPath(state.activeFolderId);state.activeFolderId=path.at(-2)?.id||null;render();return;}
+ if(state.route==='player'&&state.session){const ret=state.session.returnRoute||'review';if(state.navTrail.at(-1)===ret)state.navTrail.pop();navigate(ret,{historyMode:'replace'});return;}
+ let previous=state.navTrail.pop();while((previous==='player'||previous===state.route)&&state.navTrail.length)previous=state.navTrail.pop();navigate(previous&&previous!=='player'&&previous!==state.route?previous:'home',{historyMode:'replace'});
 }
 function deckTile(deck){return `<button class="deck-tile" data-open-deck="${safe(deck.id)}"><span class="deck-icon">▧</span><div><h3>${safe(deck.title)}${isProcedureDeck(deck.cards)?' <span class="mini-procedure">TILIK · URUT</span>':''}</h3><p>${safe(deck.description||'Kumpulan flashcard untuk belajar aktif.')}</p></div><div class="tile-foot"><span>${(deck.cards||[]).length} kartu</span><span>Buka ↗</span></div></button>`}
 function renderHome(){const m=summary(),recent=state.decks.slice(0,3);
@@ -79,7 +90,7 @@ function folderTile(f){
  const deckCount=state.decks.filter(d=>d.folderId===f.id).length,subCount=state.folders.filter(d=>d.parentId===f.id).length;
  return `<div class="folder-tile"><button class="folder-open" type="button" data-open-folder="${safe(f.id)}"><span class="folder-symbol">📁</span><span class="folder-info"><strong>${safe(f.name)}</strong><small>${deckCount} deck · ${subCount} subfolder</small></span><span class="folder-arrow">›</span></button><div class="folder-actions"><button type="button" data-folder-action="rename" data-folder-id="${safe(f.id)}" aria-label="Ganti nama folder ${safe(f.name)}">Rename</button><button type="button" data-folder-action="move" data-folder-id="${safe(f.id)}" aria-label="Pindahkan folder ${safe(f.name)}">Pindah</button><button type="button" data-folder-action="delete" data-folder-id="${safe(f.id)}" aria-label="Hapus folder ${safe(f.name)}">Hapus</button></div></div>`;
 }
-function deckTileWithMove(d){return `<div class="deck-wrapper">${deckTile(d)}<button type="button" class="deck-move-action" data-move-deck="${safe(d.id)}" aria-label="Pindahkan deck ${safe(d.title)}">↗ Pindahkan</button></div>`;}
+function deckTileWithMove(d){return `<div class="deck-wrapper">${deckTile(d)}<div class="deck-extra-actions"><button type="button" class="deck-move-action" data-move-deck="${safe(d.id)}" aria-label="Pindahkan deck ${safe(d.title)}">↗ Pindahkan</button><button type="button" class="deck-move-action" data-share-deck="${safe(d.id)}" aria-label="Bagikan deck ${safe(d.title)}" ${state.backend==='local'?'disabled title="Perlu koneksi cloud"':''}>↗ Bagikan</button></div></div>`;}
 function renderLibraryContents(){
  const query=state.search.trim().toLowerCase();
  const folders=query?state.folders.filter(f=>f.name.toLowerCase().includes(query)):state.folders.filter(f=>f.parentId===state.activeFolderId);
@@ -259,15 +270,16 @@ function startDeck(id,onlyDue=false){const deck=state.decks.find(x=>x.id===id);i
  const skipped=procedure?0:candidates.length-cards.length;
  if(skipped)toast(`${skipped} kartu visual belum punya gambar inti, dilewati tanpa mengubah riwayat review.`);
  if(!cards.length){toast('Belum ada kartu yang jatuh tempo.');return;}
- const session={deck,cards,procedure,procedureView:'technique',index:0,flipped:false,backPageIndex:0,clock:null,cluesSeen:[],lastClue:0,processing:false,started:false};state.session=session;state.prevReview=null;state.route='player';document.body.classList.add('in-player');history.replaceState(null,'','#review');initCard();render();}
+ const returnRoute=state.route;
+ const session={deck,cards,procedure,returnRoute,procedureView:'technique',index:0,flipped:false,backPageIndex:0,clock:null,cluesSeen:[],lastClue:0,processing:false,started:false,rated:new Set()};state.session=session;state.prevReview=null;initCard();navigate('player');}
 function playerTimerEnabled(s=state.session){return !!s&&!s.procedure&&state.settings.timer;}
 function initCard(){const s=state.session;if(!s)return;s.flipped=false;s.backPageIndex=0;s.cluesSeen=[];s.lastClue=0;s.started=false;s.clock=new CardClock(playerTimerEnabled(s)?s.cards[s.index]?.timerSeconds||20:20);if(playerTimerEnabled(s))s.clock.resume(clockMs());}
 function stopSession(){if(state.session?.clock)state.session.clock.pause(clockMs());state.session=null;cancelAnimationFrame(rafId)}
 function playerCard(){const s=state.session;return s?.cards[s.index]}
 function renderPlayer(){const s=state.session;if(!s)return navigate('review');const card=playerCard();
- if(!card){main.innerHTML=`<div class="screen narrow" style="text-align:center;padding-top:80px"><div class="hero-mascot">(≧▽≦)</div><h1 class="page-title">Sesi selesai!</h1><p class="page-intro">${s.cards.length} kartu sudah kamu lewati. Rating tersimpan tanpa mengarang skor benar/salah.</p><div class="hero-actions" style="justify-content:center"><button class="button primary" data-nav="review">Ke Review</button><button class="button secondary" data-nav="library">My decks</button></div></div>`;return;}
+ if(!card){main.innerHTML=`<div class="screen narrow" style="text-align:center;padding-top:80px"><div class="hero-mascot">(≧▽≦)</div><h1 class="page-title">Sesi selesai!</h1><p class="page-intro">${s.cards.length} kartu sudah kamu lewati. Rating tersimpan tanpa mengarang skor benar/salah.</p><div class="hero-actions" style="justify-content:center"><button class="button secondary" id="endPrevious" type="button">← Kartu sebelumnya</button><button class="button primary" data-nav="review">Ke Review</button><button class="button secondary" data-nav="library">My decks</button></div></div>`;return;}
  const n=s.index+1,len=s.cards.length,revealed=s.flipped,procedure=!!s.procedure,sequence=procedure&&s.procedureView==='sequence',timerOn=playerTimerEnabled(s),step=card.procedureStep,enterClass=s.enterDirection>0?'enter-from-left':s.enterDirection<0?'enter-from-right':'',clues=s.cluesSeen.map(t=>card.clues?.find(c=>c.atSecond===t)).filter(Boolean),deep=hasDeepPages(card);
- main.innerHTML=`<div class="screen narrow"><div class="session-head"><div><button class="button ghost" data-nav="review">← Kembali</button></div><div style="text-align:center"><h2 class="session-title">${safe(s.deck.title)}</h2><p class="session-sub">${procedure?'TILIK OSCE · URUT':'FLASHCARDS'} · ${n} / ${len}</p></div><div><button class="button ghost" id="playerUndo" ${state.prevReview?'':'disabled'}>↶ Undo</button></div></div>${procedure?`<div class="procedure-modes" aria-label="Cara latihan tilik"><button class="button ${s.procedureView==='technique'?'primary':'secondary'}" data-procedure-view="technique" aria-pressed="${s.procedureView==='technique'}">Pelajari teknik</button><button class="button ${s.procedureView==='sequence'?'primary':'secondary'}" data-procedure-view="sequence" aria-pressed="${s.procedureView==='sequence'}">Ingat urutan</button></div>`:''}<div class="progress-rail"><div class="progress-bar" style="width:${(s.index/len)*100}%"></div></div><div class="timer-line"><span>✦ ${revealed?'Jawaban terbuka':procedure?'Peragakan dahulu, baru balik':'Ingat dulu, baru balik'}</span><span id="timerPill" class="timer-pill">${timerOn?'20s':procedure?'Tanpa timer':'Santai'}</span></div><div class="flash-stage" id="flashStage" aria-label="Kartu flashcard; geser kiri atau kanan dari area mana saja"><div class="flash-behind"></div><div class="swipe-sticker left" id="stickerLeft">BELUM TAHU</div><div class="swipe-sticker right" id="stickerRight">TAHU</div><div class="flash-motion ${enterClass}" id="flashMotion"><div class="flash-scene ${revealed?'flipped':''}" id="flashScene"><div class="flash-face front" aria-hidden="${revealed}"><div class="face-top"><span>${procedure?'LANGKAH '+n:'PERTANYAAN'}</span><span>NOODL ◈</span></div><div class="face-content" tabindex="${revealed?-1:0}" role="region" aria-label="Pertanyaan kartu, gulir untuk membaca seluruh teks">${sequence?'<div class="sequence-recall">Apa tindakan selanjutnya?<small>Ucapkan dan peragakan tanpa melihat daftar tilik</small></div>':blocksHtml(card.front,'front')}</div><div class="face-footer">${(card.front||[]).filter(b=>b.type==='text').reduce((n,b)=>n+b.text.length,0)>350?'↕ Gulir pertanyaan · ☷ Baca lengkap':procedure?'Peragakan tindakan · geser dari area mana saja':'Ketuk untuk balik · geser dari area mana saja'}</div></div><div class="flash-face back" aria-hidden="${!revealed}"><div class="face-top"><span>${procedure?'TINDAKAN '+n:'JAWABAN'}</span><span>FLASHCARD ✦</span></div><div class="face-content answer" tabindex="${revealed?0:-1}" role="region" aria-label="Jawaban kartu, gulir untuk membaca seluruh teks"><div class="deep-page-body" id="deepPageBody">${deepBackHtml(card,s.backPageIndex)}</div></div><div class="face-footer">${(card.back||[]).filter(b=>b.type==='text').reduce((n,b)=>n+b.text.length,0)>350?'↕ Gulir jawaban · ☷ Baca lengkap':procedure?'Rating hanya penilaian diri, bukan bukti kompetensi klinis':'Nilai sesuai ingatanmu, bukan tebakanmu'}</div></div></div></div></div>${deepNavHtml(card,s.backPageIndex,revealed)}${mediaRequirementOf(card)==='required_for_question'?`<div id="questionVisualGate" class="question-visual-gate" role="status" aria-live="polite">Memeriksa gambar inti pertanyaan…</div>`:''}${!procedure?`<div class="clue-card" id="clueBox"><span class="info-icon">✦</span><div id="clueText">${revealed?'Jawaban dibuka. Timer dijeda.':'Clue pertama muncul pada detik ke-5.'}</div><button class="reveal-clues" id="showClues" ${clues.length?'':'disabled'}>Clue (${clues.length})</button></div>`:''}<div id="ratingControls">${revealed?renderRatings():renderSwipeGuide()}</div><div class="player-controls"><button class="button secondary" id="playerFlip">${revealed?'↶ Lihat depan':'↻ Balik kartu'}</button><button class="button secondary" id="playerRead" title="Buka seluruh teks tanpa risiko terpotong">☷ Baca lengkap${hasExplanation(card)?" + pembahasan":""}</button>${state.backend!=='local'?'<button class="button secondary" id="playerRefresh" title="Baca perubahan isi terbaru dari ChatGPT MCP">↻ Perbarui isi</button>':''}<button class="button ghost" id="playerSkip">Lewati →</button></div><p class="session-meta">${procedure?'Urutan tindakan mengikuti sumber · tanpa timer dan clue · rating bukan sertifikasi teknik. ':''}${deep?'Depan: swipe untuk rating · Belakang: swipe untuk halaman · Rating via tombol.':'Swipe kiri / kanan termasuk di tengah kartu'} · Space: balik · 1–4: rating setelah flip · Z: undo. ${state.backend==='local'?'Data tersimpan di browser.':'Penyimpanan lokal dahulu, sinkronisasi kemudian.'}</p></div>`;
+ main.innerHTML=`<div class="screen narrow"><div class="session-head"><div><button class="button ghost" data-app-back="1">← Kembali</button></div><div style="text-align:center"><h2 class="session-title">${safe(s.deck.title)}</h2><p class="session-sub">${procedure?'TILIK OSCE · URUT':'FLASHCARDS'} · ${n} / ${len}</p></div><div><button class="button ghost" id="playerUndo" ${state.prevReview?'':'disabled'}>↶ Undo</button></div></div>${procedure?`<div class="procedure-modes" aria-label="Cara latihan tilik"><button class="button ${s.procedureView==='technique'?'primary':'secondary'}" data-procedure-view="technique" aria-pressed="${s.procedureView==='technique'}">Pelajari teknik</button><button class="button ${s.procedureView==='sequence'?'primary':'secondary'}" data-procedure-view="sequence" aria-pressed="${s.procedureView==='sequence'}">Ingat urutan</button></div>`:''}<div class="progress-rail"><div class="progress-bar" style="width:${(s.index/len)*100}%"></div></div><div class="timer-line"><span>✦ ${revealed?'Jawaban terbuka':procedure?'Peragakan dahulu, baru balik':'Ingat dulu, baru balik'}</span><span id="timerPill" class="timer-pill">${timerOn?'20s':procedure?'Tanpa timer':'Santai'}</span></div><div class="flash-stage" id="flashStage" aria-label="Kartu flashcard; geser kiri atau kanan dari area mana saja"><div class="flash-behind"></div><div class="swipe-sticker left" id="stickerLeft">BELUM TAHU</div><div class="swipe-sticker right" id="stickerRight">TAHU</div><div class="flash-motion ${enterClass}" id="flashMotion"><div class="flash-scene ${revealed?'flipped':''}" id="flashScene"><div class="flash-face front" aria-hidden="${revealed}"><div class="face-top"><span>${procedure?'LANGKAH '+n:'PERTANYAAN'}</span><span>NOODL ◈</span></div><div class="face-content" tabindex="${revealed?-1:0}" role="region" aria-label="Pertanyaan kartu, gulir untuk membaca seluruh teks">${sequence?'<div class="sequence-recall">Apa tindakan selanjutnya?<small>Ucapkan dan peragakan tanpa melihat daftar tilik</small></div>':blocksHtml(card.front,'front')}</div><div class="face-footer">${(card.front||[]).filter(b=>b.type==='text').reduce((n,b)=>n+b.text.length,0)>350?'↕ Gulir pertanyaan · ☷ Baca lengkap':procedure?'Peragakan tindakan · geser dari area mana saja':'Ketuk untuk balik · geser dari area mana saja'}</div></div><div class="flash-face back" aria-hidden="${!revealed}"><div class="face-top"><span>${procedure?'TINDAKAN '+n:'JAWABAN'}</span><span>FLASHCARD ✦</span></div><div class="face-content answer" tabindex="${revealed?0:-1}" role="region" aria-label="Jawaban kartu, gulir untuk membaca seluruh teks"><div class="deep-page-body" id="deepPageBody">${deepBackHtml(card,s.backPageIndex)}</div></div><div class="face-footer">${(card.back||[]).filter(b=>b.type==='text').reduce((n,b)=>n+b.text.length,0)>350?'↕ Gulir jawaban · ☷ Baca lengkap':procedure?'Rating hanya penilaian diri, bukan bukti kompetensi klinis':'Nilai sesuai ingatanmu, bukan tebakanmu'}</div></div></div></div></div>${deepNavHtml(card,s.backPageIndex,revealed)}${mediaRequirementOf(card)==='required_for_question'?`<div id="questionVisualGate" class="question-visual-gate" role="status" aria-live="polite">Memeriksa gambar inti pertanyaan…</div>`:''}${!procedure?`<div class="clue-card" id="clueBox"><span class="info-icon">✦</span><div id="clueText">${revealed?'Jawaban dibuka. Timer dijeda.':'Clue pertama muncul pada detik ke-5.'}</div><button class="reveal-clues" id="showClues" ${clues.length?'':'disabled'}>Clue (${clues.length})</button></div>`:''}<div id="ratingControls">${s.rated?.has(card.id)?'<div class="notice">Sudah dinilai pada sesi ini. Gunakan Berikutnya; melihat kartu sebelumnya tidak menghapus rating.</div>':revealed?renderRatings():renderSwipeGuide()}</div><div class="player-controls"><button class="button secondary" id="playerPrevious" ${s.index<=0?'disabled':''}>← Sebelumnya</button><button class="button secondary" id="playerFlip">${revealed?'↶ Lihat depan':'↻ Balik kartu'}</button><button class="button secondary" id="playerRead" title="Buka seluruh teks tanpa risiko terpotong">☷ Baca lengkap${hasExplanation(card)?" + pembahasan":""}</button>${state.backend!=='local'?'<button class="button secondary" id="playerRefresh" title="Baca perubahan isi terbaru dari ChatGPT MCP">↻ Perbarui isi</button>':''}<button class="button ghost" id="playerSkip">Berikutnya →</button></div><p class="session-meta">${procedure?'Urutan tindakan mengikuti sumber · tanpa timer dan clue · rating bukan sertifikasi teknik. ':''}${deep?'Depan: swipe untuk rating · Belakang: swipe untuk halaman · Rating via tombol.':'Swipe kiri / kanan termasuk di tengah kartu'} · Space: balik · 1–4: rating setelah flip · Z: undo. ${state.backend==='local'?'Data tersimpan di browser.':'Penyimpanan lokal dahulu, sinkronisasi kemudian.'}</p></div>`;
  s.enterDirection=0;bindGestures();bindPlayerButtons();updateQuestionVisualGate();tick();
 }
 function renderRatings(){return `<div class="rating-grid">${[['Lupa','0','forget','↶'],['Sulit','1','','◌'],['Bagus','2','','✓'],['Mudah','3','easy','✦']].map(([text,rating,cls,icon])=>`<button class="rating ${cls}" data-rating="${rating}"><span>${icon}</span>${text}<small>${Number(rating)+1} / ${rating==='0'?'←':rating==='3'?'→':'tap'}</small></button>`).join('')}</div>`}
@@ -285,11 +297,22 @@ function tick(){cancelAnimationFrame(rafId);const s=state.session;if(!s||state.r
 function flip(){const s=state.session;if(!s||s.processing||state.modal)return;s.flipped=!s.flipped;s.backPageIndex=0;
  if(s.flipped){s.clock.pause(clockMs());}else if(playerTimerEnabled(s)&&document.visibilityState==='visible'){s.clock.resume(clockMs());}
  $$('.face-content').forEach(el=>{el.scrollTop=0;el.tabIndex=el.closest('.flash-face.back')?(s.flipped?0:-1):(s.flipped?-1:0);});
- $('#flashScene')?.classList.toggle('flipped',s.flipped);$('.flash-face.front')?.setAttribute('aria-hidden',String(s.flipped));$('.flash-face.back')?.setAttribute('aria-hidden',String(!s.flipped));$('#ratingControls').innerHTML=s.flipped?renderRatings():renderSwipeGuide();updateQuestionVisualGate();$('#playerFlip').textContent=s.flipped?'↶ Lihat depan':'↻ Balik kartu';$('.timer-line span:first-child').textContent=s.flipped?'✦ Jawaban terbuka':s.procedure?'✦ Peragakan dahulu, baru balik':'✦ Ingat dulu, baru balik';if(s.flipped){if($('#clueText'))$('#clueText').textContent='Jawaban dibuka. Timer dijeda.';}else updateClueDisplay();updateDeepPageUI();}
+ $('#flashScene')?.classList.toggle('flipped',s.flipped);$('.flash-face.front')?.setAttribute('aria-hidden',String(s.flipped));$('.flash-face.back')?.setAttribute('aria-hidden',String(!s.flipped));$('#ratingControls').innerHTML=s.rated?.has(playerCard()?.id)?'<div class="notice">Kartu ini sudah dinilai di sesi ini. Silakan lanjut.</div>':s.flipped?renderRatings():renderSwipeGuide();updateQuestionVisualGate();$('#playerFlip').textContent=s.flipped?'↶ Lihat depan':'↻ Balik kartu';$('.timer-line span:first-child').textContent=s.flipped?'✦ Jawaban terbuka':s.procedure?'✦ Peragakan dahulu, baru balik':'✦ Ingat dulu, baru balik';if(s.flipped){if($('#clueText'))$('#clueText').textContent='Jawaban dibuka. Timer dijeda.';}else updateClueDisplay();updateDeepPageUI();
+ // On narrow/short screens the flip button may be below the card. After tapping it,
+ // restore the card to the visible viewport so the first answer line and touch area
+ // are immediately reachable, rather than leaving the card above the scroll position.
+ if(s.flipped&&window.innerWidth<=520){requestAnimationFrame(()=>{
+  if(state.session!==s||!s.flipped)return;
+  const stage=$('#flashStage');if(!stage)return;
+  const r=stage.getBoundingClientRect();
+  if(r.top<0||r.bottom>window.innerHeight)stage.scrollIntoView({block:'start',behavior:'instant'});
+ });}
+}
 function bindPlayerButtons(){
  $('#playerFlip')?.addEventListener('click',flip);
  $('#playerRead')?.addEventListener('click',()=>openCardReader(state.session?.flipped?'back':'front'));
  $('#playerSkip')?.addEventListener('click',()=>advanceNoRating());
+ $('#playerPrevious')?.addEventListener('click',previousCard);
  $('#playerRefresh')?.addEventListener('click',()=>void refresh());
  $('#playerUndo')?.addEventListener('click',()=>void undo());
  $('#deepPrev')?.addEventListener('click',()=>moveDeepPage(-1));
@@ -410,15 +433,17 @@ function animateSwipeExit(direction){
   setTimeout(resolve,205);
  });
 }
-function advanceNoRating(){const s=state.session;if(!s||s.processing)return;s.index++;initCard();renderPlayer();}
+function previousCard(){const s=state.session;if(!s||s.processing||state.modal||s.index<=0)return; s.index--;initCard();renderPlayer();}
+function advanceNoRating(){const s=state.session;if(!s||s.processing||state.modal)return;s.index++;initCard();renderPlayer();}
 async function rate(rating,options={}){const s=state.session;if(!s||s.processing||!playerCard())return;
+ if(s.rated?.has(playerCard().id)){toast('Kartu ini sudah dinilai pada sesi ini; gunakan Berikutnya.');return;}
  if(!questionVisualStatus(playerCard()).ready){toast('Pertanyaan visual belum siap: gambar inti harus tampil sebelum review. Gunakan Lewati.');updateQuestionVisualGate();return;}
  if(!s.flipped&&!([0,3].includes(rating)))return;
  s.processing=true;s.clock.pause(clockMs());const c=playerCard(),elapsedMs=Math.floor(s.clock.elapsed(clockMs()));
  const event={id:uuid(),operationId:null,deckId:s.deck.id,cardId:c.id,rating,answerRevealed:s.flipped,cluesSeen:[...s.cluesSeen],elapsedMs:playerTimerEnabled(s)?elapsedMs:0,timedOut:playerTimerEnabled(s)&&s.clock.expired(clockMs()),reviewedAt:new Date().toISOString(),undoneAt:null};event.operationId=event.id;
  try{
   state.reviews.push(event);if(state.backend!=='local')state.queue.push({kind:'review',payload:event});
-  await Promise.all([persist(),options.swipeDirection?animateSwipeExit(options.swipeDirection):Promise.resolve()]);state.prevReview={event,index:s.index};
+  await Promise.all([persist(),options.swipeDirection?animateSwipeExit(options.swipeDirection):Promise.resolve()]);state.prevReview={event,index:s.index};s.rated?.add(c.id);
   playTone(rating===0?290:690,.085);vibrate(10);s.index++;initCard();s.enterDirection=options.swipeDirection||0;s.processing=false;renderPlayer();if(state.backend!=='local')void flushQueue();
  }catch(error){state.reviews=state.reviews.filter(x=>x.id!==event.id);state.queue=state.queue.filter(q=>q.payload?.id!==event.id);s.processing=false;const motion=$('#flashMotion');if(motion){motion.classList.remove('swipe-exiting','is-dragging');motion.style.transform='';motion.style.opacity='';}toast('Review gagal disimpan: '+error.message);}
 }
@@ -427,7 +452,7 @@ async function undo(){const prev=state.prevReview,s=state.session;if(!prev||!s||
  const queued=state.queue.some(q=>q.kind==='review'&&q.payload?.id===prev.event.id);
  if(queued)state.queue=state.queue.filter(q=>!(q.kind==='review'&&q.payload?.id===prev.event.id));
  else if(state.backend!=='local')state.queue.push({kind:'undo',payload:{reviewId:prev.event.id,operationId:uuid()}});
- try{await persist();s.index=prev.index;state.prevReview=null;initCard();s.processing=false;renderPlayer();toast('Rating dibatalkan.');if(state.backend!=='local')void flushQueue();}catch(e){s.processing=false;toast('Undo gagal: '+e.message)}
+ try{await persist();s.index=prev.index;s.rated?.delete(prev.event.cardId);state.prevReview=null;initCard();s.processing=false;renderPlayer();toast('Rating dibatalkan.');if(state.backend!=='local')void flushQueue();}catch(e){s.processing=false;toast('Undo gagal: '+e.message)}
 }
 async function cloudReviewCall(name,payload){if(state.backend==='embedded')return hostCall(name,payload);const endpoint=name==='undo_review'?'/api/review/undo':'/api/review';const resp=await fetch(endpoint,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});if(!resp.ok)throw Error((await resp.json()).error||`HTTP ${resp.status}`);return resp.json();}
 let flushing=false;
@@ -437,10 +462,12 @@ async function flushQueue(){if(flushing||state.backend==='local'||!navigator.onL
  }catch(e){toast('Sinkronisasi akan dicoba lagi ketika koneksi tersedia.');}
  finally{flushing=false;}
 }
-async function refresh(){if(state.backend==='local'){toast('Mode lokal: tidak ada koneksi MCP.');return;}
+async function refresh(){if(state.syncing)return;if(state.backend==='local'){await persist();render();toast('Data lokal tetap tersimpan di browser ini.');return;}
+ state.syncing=true;const refreshBtn=$('#headerRefresh');if(refreshBtn)refreshBtn.disabled=true;
  try{await flushQueue();const cloud=await fetchCloud();mediaFallbackFailed.clear();state.decks=cloud.data.decks||[];state.folders=cloud.data.folders||[];state.media=cloud.data.media||[];state.visualBindings=cloud.data.visualBindings||[];
  const pending=state.queue.filter(q=>q.kind==='review').map(q=>q.payload);
- state.reviews=[...(cloud.data.reviews||[]),...pending];
+ const remote=cloud.data.reviews||[],remoteIds=new Set(remote.map(r=>r.id));
+ state.reviews=[...remote,...pending.filter(p=>!remoteIds.has(p.id))];
  if(state.session){
   const s=state.session,oldCardId=playerCard()?.id,updated=state.decks.find(d=>d.id===s.deck.id);
   if(!updated){stopSession();state.route='library';document.body.classList.remove('in-player');}
@@ -455,6 +482,7 @@ async function refresh(){if(state.backend==='local'){toast('Mode lokal: tidak ad
  }
  await persist();render();toast('Isi terbaru dari MCP sudah dimuat.');}
  catch(e){toast('Tidak bisa mengambil data cloud: '+e.message);}
+ finally{state.syncing=false;const b=$('#headerRefresh');if(b)b.disabled=false;}
 }
 async function createWithChatGPT(){const folder=state.folders.find(f=>f.id===state.activeFolderId);const destination=folder&&state.backend!=='local'?` Simpan langsung ke folder ${folder.name} menggunakan folderId=${folder.id} pada tool create_deck.`:'';const message='Buatkan satu deck flashcard Noodl. Tanyakan dulu topik dan sumber yang ingin kupakai. Untuk teori buat front, back singkat, dan tepat tiga clue pada 5/10/15 detik. Jika materi kompleks, pakai backPages[] (id unik, kind, title, blocks, sourceRefs) berisi teknik, temuan normal, abnormal, diagnosis banding, dan visual hanya jika relevan. MCP bisa membaca isi dengan get_card_content/list_card_contents/search_card_contents dan mengedit bagian terpilih dengan patch_card_content memakai expectedRevision; jangan tulis ulang deck bila hanya satu halaman berubah. Kalau sumbernya daftar tilik OSCE, jangan acak langkah: buat procedureStep berurutan 1..N dari butir tilik asli dengan checklistItem, phase, critical, sourceDocument, sourcePage. Tidak perlu clue untuk tilik; mode urutan otomatis tanpa timer. Jangan mengarang butir atau menilai kompetensi hanya dari swipe. Simpan lewat MCP create_deck. Jangan wajibkan gambar untuk kartu teks. Jika gambar hanya pelengkap, mediaRequirement=optional atau biarkan kosong; hanya pertanyaan yang tidak mungkin dijawab tanpa gambar menggunakan mediaRequirement=required_for_question. Gambar boleh pada front atau back, tetapi harus diimpor dan dicek lewat MCP sebelum dipasang. Jika ada gambar dari dokumen atau internet, benar-benar buka gambar FINAL lewat inspect_media_image, catat sumber dan lisensi, lalu gunakan attach_verified_visuals_batch dengan dua laporan pemeriksaan per gambar. Jangan minta konfirmasi manual atau mengklaim gambar sudah terpasang sebelum get_deck dan list_media menunjukkan hasilnya.'+destination;
  if(looksEmbedded()&&window.openai?.sendFollowUpMessage){try{await window.openai.sendFollowUpMessage({prompt:message});return;}catch(e){toast('Permintaan ke ChatGPT gagal.');return;}}
@@ -712,12 +740,47 @@ function folderForm(action,id){
  });
  $('#folderName')?.focus();
 }
+async function shareCloud(action,args={}){
+ if(state.backend==='local')throw Error('Berbagi tautan membutuhkan backend Noodl yang terhubung.');
+ const method=action==='list'?'GET':'POST';
+ if(state.backend==='embedded')return hostCall(action==='list'?'list_deck_shares':action==='create'?'create_deck_share':'revoke_deck_share',args);
+ const endpoint=action==='revoke'?'/api/shares/revoke':'/api/shares';
+ const response=await fetch(endpoint,{method,credentials:'same-origin',headers:{'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify(args)}:{})});
+ const result=await response.json();if(!response.ok)throw Error(result.error||`HTTP ${response.status}`);return result;
+}
+async function shareDeck(deckId){
+ const deck=state.decks.find(d=>d.id===deckId);if(!deck)return;
+ if(state.backend==='local')return toast('Mode lokal: deploy sinkronisasi cloud sebelum berbagi.');
+ state.modal={kind:'deck-share',deckId};
+ modalRoot.innerHTML=`<div class="preview-modal" role="dialog" aria-modal="true" aria-label="Bagikan deck"><div class="modal-panel"><span class="kicker">CLOUD SHARE · BACA SAJA</span><h2>Bagikan ${safe(deck.title)}</h2><p class="note">Siapa saja yang memiliki tautan dapat membaca semua isi deck dan gambar yang sudah terpasang. <strong>Review, folder, dan identitas akunmu tidak dibagikan.</strong> Tautan berlaku 30 hari dan bisa dicabut kapan saja.</p><div id="shareCurrent">Memeriksa link aktif…</div><div id="shareNewLink"></div><div class="modal-footer"><button type="button" class="button secondary" id="shareClose">Tutup</button><button type="button" class="button primary" id="shareCreate">Buat tautan baru</button></div></div></div>`;
+ $('#shareClose').addEventListener('click',closeModal);
+ $('#shareCreate').addEventListener('click',async()=>{
+  const btn=$('#shareCreate');btn.disabled=true;
+  try{const result=await shareCloud('create',{deckId,expiresDays:30});
+   $('#shareNewLink').innerHTML=`<div class="notice"><strong>Tautan baru siap, link lama (jika ada) telah dicabut.</strong><div class="share-link"><input id="shareLinkValue" aria-label="Tautan deck" readonly value="${safe(result.url)}"/><button type="button" class="button secondary" id="shareCopy">Salin</button></div><small>Berlaku sampai ${safe(new Date(result.expiresAt).toLocaleDateString('id-ID'))}. Simpan tautan ini; token rahasia tidak disimpan sebagai teks di server.</small></div>`;
+   $('#shareCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(result.url);toast('Tautan deck disalin.');}catch{const inp=$('#shareLinkValue');inp.select();toast('Salin URL yang dipilih secara manual.');}});
+   await loadSharesForModal(deckId);
+  }catch(e){toast('Gagal membuat tautan: '+e.message);}finally{btn.disabled=false;}
+ });
+ await loadSharesForModal(deckId);
+}
+async function loadSharesForModal(deckId){
+ const box=$('#shareCurrent');if(!box)return;
+ try{const result=await shareCloud('list');const active=(result.shares||[]).filter(x=>x.deckId===deckId&&x.active);
+  if(!active.length){box.innerHTML='<p class="note">Belum ada tautan aktif untuk deck ini.</p>';return;}
+  box.innerHTML=active.map(x=>`<div class="share-active"><span>Link aktif hingga ${safe(new Date(x.expiresAt).toLocaleDateString('id-ID'))}. Konten selalu mengikuti deck terbaru.</span><button type="button" class="button danger" data-revoke-share="${safe(x.id)}">Cabut link</button></div>`).join('');
+ }catch(e){box.textContent='Status berbagi tidak tersedia: '+e.message;}
+}
 function exportLocal(){const bytes=new Blob([JSON.stringify({format:'noodl-flashcards-backup-v1',exportedAt:new Date().toISOString(),decks:state.decks,folders:state.folders,reviews:state.reviews,media:state.media},null,2)],{type:'application/json'});const url=URL.createObjectURL(bytes);const a=document.createElement('a');a.href=url;a.download='noodl-flashcards-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function playTone(freq=600,duration=.09){if(!state.settings.sound)return;try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='sine';osc.frequency.value=freq;gain.gain.setValueAtTime(.045,ctx.currentTime);gain.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+duration);osc.connect(gain);gain.connect(ctx.destination);osc.start();osc.stop(ctx.currentTime+duration);osc.onended=()=>ctx.close();}catch{}}
 function vibrate(pattern=8){if(state.settings.haptics)navigator.vibrate?.(pattern)}
 // All UI events use delegation; generated content is escaped and never inserted as executable HTML.
 document.addEventListener('click',e=>{
- const nav=e.target.closest('[data-nav]');if(nav){navigate(nav.dataset.nav);return;}
+ const nav=e.target.closest('[data-nav]');if(nav){e.preventDefault();navigate(nav.dataset.nav);return;}
+ if(e.target.closest('[data-app-back]')){backInApp();return;}
+ if(e.target.closest('#endPrevious')){previousCard();return;}
+ const share=e.target.closest('[data-share-deck]');if(share){void shareDeck(share.dataset.shareDeck);return;}
+ const revoke=e.target.closest('[data-revoke-share]');if(revoke){const id=revoke.dataset.revokeShare;const deckId=state.modal?.deckId;void shareCloud('revoke',{shareId:id}).then(()=>{const link=$('#shareNewLink');if(link)link.innerHTML='<p class="note">Tautan lama telah dicabut dan tidak bisa digunakan lagi.</p>';toast('Tautan sudah dicabut.');return loadSharesForModal(deckId)}).catch(err=>toast('Gagal mencabut: '+err.message));return;}
  const folderOpen=e.target.closest('[data-open-folder]');if(folderOpen){state.activeFolderId=folderOpen.dataset.openFolder||null;state.search='';if(state.route!=='library')navigate('library');else render();return;}
  const folderAction=e.target.closest('[data-folder-action]');if(folderAction){folderForm(folderAction.dataset.folderAction,folderAction.dataset.folderId);return;}
  const moveDeckButton=e.target.closest('[data-move-deck]');if(moveDeckButton){folderForm('move-deck',moveDeckButton.dataset.moveDeck);return;}
@@ -744,17 +807,20 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{if(e.target.id==='deckSearch'){state.search=e.target.value;const area=$('#libraryContents');if(area)area.innerHTML=renderLibraryContents();}});
 document.addEventListener('change',e=>{if(e.target.matches('[data-setting]')){state.settings[e.target.dataset.setting]=e.target.checked;applySettings();void persist();}});
 $('#headerChat').addEventListener('click',()=>void createWithChatGPT());
-$$('.dock .nav-btn').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.nav)));
-window.addEventListener('hashchange',()=>{if(state.initialized&&!state.session)navigate(location.hash.slice(1));});
+$('#headerRefresh').addEventListener('click',()=>void refresh());
+$('#headerBack').addEventListener('click',backInApp);
+window.addEventListener('popstate',()=>{if(state.initialized)navigate(location.hash.slice(1)||'home',{historyMode:'none'});});
+window.addEventListener('hashchange',()=>{if(state.initialized&&state.route!==location.hash.slice(1))navigate(location.hash.slice(1)||'home',{historyMode:'none'});});
 window.addEventListener('online',()=>{void flushQueue();});
 document.addEventListener('visibilitychange',()=>{const s=state.session;if(!s||!s.clock||s.flipped||!playerTimerEnabled(s))return;if(document.hidden||state.modal)s.clock.pause(clockMs());else s.clock.resume(clockMs());});
 window.addEventListener('keydown',e=>{
  if(state.modal){if(e.key==='Escape')closeModal();return;}
  if(state.route!=='player')return;
  if(e.target.closest('input,textarea,select,[contenteditable="true"],a,button,[role="dialog"]')||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.repeat)return;
- if(e.key==='Escape'){e.preventDefault();navigate('review');return;}
+ if(e.key==='Escape'){e.preventDefault();backInApp();return;}
  if(e.key===' '||e.key==='Enter'){e.preventDefault();flip();return;}
  if(e.key.toLowerCase()==='z'){e.preventDefault();void undo();return;}
+ if(e.key.toLowerCase()==='p'){e.preventDefault();previousCard();return;}
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();if(state.session?.flipped&&hasDeepPages(playerCard()))moveDeepPage(e.key==='ArrowLeft'?-1:1);else void rate(e.key==='ArrowLeft'?0:3);return;}
  if(state.session?.flipped&&/^[1-4]$/.test(e.key)){e.preventDefault();void rate(Number(e.key)-1);}
 });

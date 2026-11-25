@@ -205,3 +205,13 @@ html[data-reduced-motion="true"] body.in-player .deep-page-body.deep-enter-next,
 .image-zoom-toolbar strong{font-size:13px;min-width:55px;text-align:center;}
 .zoom-instructions{font-size:11px;text-align:center;color:var(--muted);}
 @media(max-width:520px){.zoom-modal-panel{padding:12px;}.image-zoom-viewport{height:min(53dvh,530px);}.image-zoom-toolbar{gap:8px}.zoom-instructions{font-size:10px;}}
+
+/* v0.12: controls remain inside the app, compact enough for narrow phones. */
+#headerBack,#headerRefresh{flex:none;width:36px;height:36px;font-weight:900;font-size:19px;}
+#headerBack:disabled,#headerRefresh:disabled{opacity:.38;cursor:default;}
+.deck-extra-actions{display:flex;flex-wrap:wrap;gap:6px;padding:0 4px 5px;}
+.deck-extra-actions button{position:static!important;flex:1 1 110px;}
+.share-active{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#f6f3ff;border:1px solid #e4dbf3;border-radius:13px;padding:12px;margin:10px 0;font-size:12px;line-height:1.5;}
+.share-active button{flex:0 0 auto;}
+.share-link{display:flex;gap:8px;margin:10px 0}.share-link input{width:100%;min-width:0;padding:12px;border:1px solid #ddd1ee;border-radius:10px;font-size:12px;}
+@media(max-width:520px){.top-actions{gap:4px}.edition{display:none}.sync-status{font-size:10px;}#headerBack,#headerRefresh{width:34px;height:34px}.player-controls{flex-wrap:wrap}.player-controls #playerPrevious{flex:1 1 44%;}}

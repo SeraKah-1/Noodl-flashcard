@@ -1,3 +1,12 @@
+# v0.12 local release status (latest)
+
+- Navigation, local/browser refresh, previous-card no-duplicate-rating guard, and read-only deck share source: **implemented**.
+- New migration `0007_deck_shares.sql`: **required for deployed sharing**, apply to same D1 after backup.
+- Public anonymous link availability and user-to-user access: **not yet tested in production**.
+- Connected ChatGPT plugin deployment: **separate operation; source ZIP is not deployment**.
+
+---
+
 # Current local source status: v0.11
 
 Added optional visual policy, visual-front selection, in-modal pan/zoom, explicit required-question-image readiness and server-enforced review guard, and a consolidated image collector for front/back/Deep Cards. Source packaging does not change connected Site/DB until deployed. See [v0.11 details](OPTIONAL_VISUAL_CARDS_v0.11.md).

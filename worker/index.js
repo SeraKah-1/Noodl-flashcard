@@ -1,4 +1,5 @@
 import {mediaRequirementOf} from '../shared/mediaPolicy.js';
+import {createDeckShare,listDeckShares,revokeDeckShare,getSharedDeck,serveSharedImage} from './sharing.js';
 import {validateCard,validateDeckInput,validateReview,validateProvenance,validateVisualReview} from './validation.js';
 import {assertProcedureSequence} from '../shared/logic.js';
 import {cardVisualReadiness,storePendingImage,fetchAllowedImage,getOwnerMedia,mediaSummary,listOwnerMedia,serveOwnerMedia,readOwnerMediaChunk,rejectOwnerMedia,identifyImage,acceptPendingMediaIntegrity,readMediaForModel} from './media.js';
@@ -299,7 +300,7 @@ async function snapshot(env,owner){
  return {ownerId:owner,decks:all,folders:await listFolders(env.DB,owner),reviews:await reviewHistory(env.DB,owner),media:await listOwnerMedia(env,owner),visualBindings:await listVisualCandidates(env,owner)};
 }
 const schema={type:'string'},str=(description)=>({...schema,description});
-const tool=(name,description,properties={},required=[],options={})=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint:!!options.readOnly,destructiveHint:!!options.destructive,idempotentHint:true},_meta:{ui:{visibility:options.appOnly?['app']:['model','app'],...(options.opens?{resourceUri:'ui://noodl-flashcards/workspace'}:{})},}});
+const tool=(name,description,properties={},required=[],options={})=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint:!!options.readOnly,destructiveHint:!!options.destructive,idempotentHint:options.idempotent!==false},_meta:{ui:{visibility:options.appOnly?['app']:['model','app'],...(options.opens?{resourceUri:'ui://noodl-flashcards/workspace'}:{})},}});
 const op={operationId:str('Unique idempotency key. Reuse only for exact retry.')},deckFields={deckId:str('Owned deck ID'),expectedRevision:{type:'integer',minimum:1}};
 // Keep the actual server validation contract visible to every MCP tool client.
 // The `type` alias is accepted for older callers, but new calls must prefer `kind`.
@@ -365,14 +366,20 @@ export const TOOLS=[
  tool('inspect_media_image','Return the actual stored image as MCP image content for visual inspection before source/check reports.',{mediaId:schema},['mediaId'],{readOnly:true}),
  tool('attach_verified_visuals_batch','Attach up to 40 card-bound images after two model review reports per image; partial failures reported, existing cards/reviews preserved. DO NOT submit reports without inspecting the actual stored pixels. No human approval click.',{...op,items:{type:'array',minItems:1,maxItems:40,items:{type:'object',additionalProperties:true}}},['operationId','items']),
  tool('attach_visual_to_card','Attach after source and final stored-image checks pass. Card revision and hashes must match; no human approval click.',{...op,bindingId:schema,expectedRevision:{type:'integer',minimum:1}},['operationId','bindingId','expectedRevision']),
+ tool('create_deck_share','Publish an explicitly selected owned deck as a revocable read-only HTTPS link. The link reveals all card content and referenced approved images to anyone who has it, but NEVER reviews, folders, or account identity. Replaces any existing link for that deck.',{deckId:schema,expiresDays:{type:'integer',minimum:1,maximum:90}},['deckId'],{idempotent:false}),
+ tool('list_deck_shares','List owner-controlled share links and whether they are active; secret tokens are never returned again.',{},[],{readOnly:true}),
+ tool('revoke_deck_share','Immediately invalidate a share link; existing cards and reviews remain intact.',{shareId:schema},['shareId']),
  tool('app_snapshot','Embedded UI reads private decks and review events.',{},[],{readOnly:true,appOnly:true}),
  tool('app_reject_media','Embedded UI rejects/quarantines a bad image; removes object storage bytes.',{mediaId:schema},['mediaId'],{appOnly:true,destructive:true})
 ];
 export async function callTool(name,env,owner,args={}){
  switch(name){
-  case 'get_capabilities':return {version:'0.11.0',procedureDecks:{ordered:true,cardLevelSource:true,untimed:true,unhintedSequenceRecall:true,separateQuizEngine:false},folders:{nested:true,maximumDepth:6,safeDelete:true,mcpTools:true},layeredCards:{fullScroll:true,explanationSections:true,readerPanel:true,legacyBackPreserved:true},deepCards:{backPages:true,maximumExtraPages:12,backSwipeNavigates:true,visualValidationPerPage:true},mcpContentEditing:{getCard:true,paginatedDeck:true,search:true,patch:true,revisionGuarded:true},content:'flashcards only',aiProviderCalls:false,imageTypes:['image/png','image/jpeg','image/webp'],maxImageBytes:4_000_000,mediaApproval:'none_automated_integrity_and_two_model_reports',visualCards:{imagesOptional:true,frontAndBack:true,requiredForQuestionExplicit:true,reviewBlockedWhenMissing:true,zoomPan:true},mediaIngest:'direct_mcp_bytes_or_chunks',requiresHostTransferredFileId:false,manualApprovalRequired:false,chunkBytes:98304,preRevealSwipe:true,timerSeconds:20,clueSeconds:[5,10,15],decks:true};
+  case 'get_capabilities':return {version:'0.12.0',procedureDecks:{ordered:true,cardLevelSource:true,untimed:true,unhintedSequenceRecall:true,separateQuizEngine:false},folders:{nested:true,maximumDepth:6,safeDelete:true,mcpTools:true},layeredCards:{fullScroll:true,explanationSections:true,readerPanel:true,legacyBackPreserved:true},deepCards:{backPages:true,maximumExtraPages:12,backSwipeNavigates:true,visualValidationPerPage:true},mcpContentEditing:{getCard:true,paginatedDeck:true,search:true,patch:true,revisionGuarded:true},content:'flashcards only',aiProviderCalls:false,imageTypes:['image/png','image/jpeg','image/webp'],maxImageBytes:4_000_000,mediaApproval:'none_automated_integrity_and_two_model_reports',sharing:{liveReadOnlyLinks:true,revocable:true,expiryDaysMax:90,privateReviews:true},visualCards:{imagesOptional:true,frontAndBack:true,requiredForQuestionExplicit:true,reviewBlockedWhenMissing:true,zoomPan:true},mediaIngest:'direct_mcp_bytes_or_chunks',requiresHostTransferredFileId:false,manualApprovalRequired:false,chunkBytes:98304,preRevealSwipe:true,timerSeconds:20,clueSeconds:[5,10,15],decks:true};
   case 'list_decks':return {decks:await listDecks(env.DB,owner)};
   case 'list_folders':return {folders:await listFolders(env.DB,owner)};
+  case 'create_deck_share':return await createDeckShare(env,owner,args);
+  case 'list_deck_shares':return await listDeckShares(env,owner);
+  case 'revoke_deck_share':return await revokeDeckShare(env,owner,args);
   case 'create_folder':return await createFolder(env,owner,args);
   case 'rename_folder':return await renameFolder(env,owner,args);
   case 'move_folder':return await moveFolder(env,owner,args);
@@ -454,7 +461,7 @@ export async function handleMcp(req,env){
  const id=rpc.id??null;let result;
  switch(rpc.method){
   case 'server/discover':result={supportedVersions:['2026-07-28'],capabilities:{tools:{},resources:{}}};break;
-  case 'initialize':result={protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'noodl-flashcards',version:'0.11.0'}};break;
+  case 'initialize':result={protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'noodl-flashcards',version:'0.12.0'}};break;
   case 'notifications/initialized':return new Response(null,{status:202});
   case 'ping':result={};break;
   case 'tools/list':result={tools:TOOLS};break;
@@ -483,6 +490,9 @@ export async function handleApi(req,env){
   const origin=req.headers.get('origin');if(origin&&origin!==url.origin)fail('Invalid origin',403);
  }
  if(req.method==='GET'&&path==='/api/snapshot')return replyJson(await snapshot(env,owner));
+ if(req.method==='GET'&&path==='/api/shares')return replyJson(await listDeckShares(env,owner));
+ if(req.method==='POST'&&path==='/api/shares')return replyJson(await createDeckShare(env,owner,await parseBody(req)),201);
+ if(req.method==='POST'&&path==='/api/shares/revoke')return replyJson(await revokeDeckShare(env,owner,await parseBody(req)));
  if(req.method==='GET'&&path==='/api/folders')return replyJson({folders:await listFolders(env.DB,owner)});
  if(req.method==='POST'&&path==='/api/folders')return replyJson(await createFolder(env,owner,await parseBody(req)),201);
  if(req.method==='POST'&&path==='/api/folders/rename')return replyJson(await renameFolder(env,owner,await parseBody(req)));
@@ -519,6 +529,19 @@ export default {
  async fetch(req,env,ctx){
   const url=new URL(req.url);
   try{
+   // Public deck links have no account identity and are read-only. Resolve them BEFORE /api/ auth.
+   const share=url.pathname.match(/^\/s\/([a-f0-9]{64})(?:\/(deck|media\/([a-f0-9-]{36})))?\/?$/i);
+   if(share){
+    if(req.method!=='GET')return replyJson({error:'Read-only sharing'},405);
+    if(share[2]==='deck')return replyJson(await getSharedDeck(env,share[1]));
+    if(share[3])return await serveSharedImage(env,share[1],share[3]);
+    // Validate/reject expired links before serving the viewer shell.
+    await getSharedDeck(env,share[1]);
+    if(!env.ASSETS)fail('Static shared viewer unavailable',503);
+    const sharedUrl=new URL('/shared.html',url.origin);
+    const response=await env.ASSETS.fetch(new Request(sharedUrl,req));
+    return new Response(response.body,{status:response.status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+   }
    if(url.pathname==='/mcp'){
     if(req.method!=='POST')return replyJson({error:'POST required'},405);
     return await handleMcp(req,env);

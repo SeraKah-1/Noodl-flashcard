@@ -1,3 +1,17 @@
+# Noodl Flashcards v0.12 — Navigation & Live Cloud Sharing
+
+**Source release, not an automatic production deployment.** Added global Refresh and Back, Previous Card, browser-history navigation, and revocable live read-only cloud deck links. Text-only, OSCE, Deep Cards, image security, reviews and folders remain compatible. Recipients can open a shared deck without the owner's identity, view one card at a time, flip and refresh; they **cannot edit the deck or access private review history**.
+
+- Backend: `worker/sharing.js`, public read-only `/s/{token}` routes, owner-scoped MCP `create_deck_share` / `list_deck_shares` / `revoke_deck_share`, plus authenticated `/api/shares` routes.
+- Database: **new `migrations/0007_deck_shares.sql`** must run on the SAME existing D1; keep the SAME existing R2 bucket.
+- UI: global ← Back and ↻ Refresh, player ← Previous Card, deck Bagikan dialog, and separate public shared-card viewer.
+- Privacy: 256-bit random secret; SHA-256 stored in D1; 30-day default expiration; revocation; strict public media isolation; no shared review progress.
+- Tests: `npm run check && npm test`, `python scripts/smoke_navigation_share_v012.py`, `python scripts/smoke_shared_viewer_v012.py`.
+
+**[Deployment, security, acceptance tests and edge cases](docs/NAVIGATION_CLOUD_SHARING_v0.12.md)**. Public sharing depends on `/s/*` being publicly reachable on your actual hosting origin. Existing authenticated `/api/*` and MCP APIs must remain protected; no live deployment is claimed.
+
+---
+
 # Noodl Flashcards v0.11 — Optional Visual Front & Back
 
 **Phase A+B is implemented in source.** Front and back images can be attached via the existing authenticated MCP visual checks, while **all text-only cards remain valid without any media requirement**. Image zoom/pan, required-question-image guard, missing-file checks and `get_card_media_status` are included. No Image Occlusion, Source Notes, Cloze, FSRS, or Anki `.apkg` support has been added yet.
