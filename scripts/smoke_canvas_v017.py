@@ -11,7 +11,7 @@ def fixture():
 async def scenario(browser,width,height):
  doc=fixture()
  doc['edges'][0]['from']=doc['edges'][0].pop('from_')
- ctx=await browser.new_context(viewport={'width':width,'height':height},has_touch=width<500,is_mobile=width<500,service_workers='block')
+ ctx=await browser.new_context(viewport={'width':width,'height':height},has_touch=width<500,is_mobile=width<500)
  page=await ctx.new_page(); errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  sent=[];reports=[]
  async def api(route):
@@ -47,6 +47,12 @@ async def scenario(browser,width,height):
  await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
  assert sent and sent[-1]['changes'][0]['fields']['code'].startswith('flowchart LR')
  await page.get_by_role('button',name='Tutup',exact=True).click()
+ await page.locator('[data-cv="undo"]').click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][0]['code'].startswith('flowchart TD')
+ await page.locator('[data-cv="redo"]').click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][0]['code'].startswith('flowchart LR')
  await page.locator('[data-cv="fullscreen"]').click()
  assert await page.locator('.cv-fullscreen').count()==1
  await page.locator('[data-cv="fullscreen"]').click()

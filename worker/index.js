@@ -564,6 +564,7 @@ export async function handleApi(req,env){
   const origin=req.headers.get('origin');if(origin&&origin!==url.origin)fail('Invalid origin',403);
  }
  if(req.method==='GET'&&path==='/api/snapshot')return replyJson(await snapshot(env,owner));
+ if(req.method==='GET'&&path==='/api/canvases/list')return replyJson(await listCanvases(env,owner,{offset:Number(url.searchParams.get('offset')||0),limit:Number(url.searchParams.get('limit')||100),query:url.searchParams.get('query')||''}));
  if(req.method==='GET'&&path==='/api/canvases')return replyJson(await canvasSnapshot(env,owner));
  if(req.method==='POST'&&path==='/api/canvases')return replyJson(await createCanvas(env,owner,await parseBody(req)),201);
  if(req.method==='POST'&&path==='/api/canvases/report')return replyJson(await reportCanvasRender(env,owner,await parseBody(req)));

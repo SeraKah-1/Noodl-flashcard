@@ -2,3 +2,4 @@
 .cv-minimap{width:200px;height:130px;border:1px solid #c9b8e8;background:white;border-radius:10px;margin:8px 0}.cv-minimap svg{width:100%;height:100%;cursor:crosshair}.cv-dialog input[type=number]{max-width:100px;padding:6px;margin:6px;border:1px solid #ddd0ef;border-radius:6px}
 .cv-fullscreen{position:fixed!important;inset:0;z-index:900;background:#f7f4fc;overflow:auto;padding:12px!important}.cv-fullscreen .cv-viewport{height:calc(100dvh - 155px)}.cv-edge-label{fill:#59447e;font-size:12px;paint-order:stroke;stroke:#f7f4fc;stroke-width:4px;stroke-linejoin:round}
 .cv-block header button{flex-shrink:0}.cv-block header strong{flex:1}.cv-dialog h2{overflow-wrap:anywhere}
+.cv-library-item .deck-tile{width:100%}.cv-library-item .cv-bar{margin-top:4px}
