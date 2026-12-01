@@ -116,3 +116,22 @@ test('MCP can reorder existing questions for new sessions with revision protecti
  const resumed=await callTool('app_get_quiz_attempt',env,'alice',{attemptId:previous.attemptId});
  assert.deepEqual(resumed.questions.map(q=>q.id), original);
 });
+
+test('reset clears only the owned in-progress attempt and preserves its questions', async () => {
+ const env=envFixture(), bank=await set(env);
+ const start=()=>callTool('app_start_quiz_attempt',env,'alice',{quizId:bank.id});
+ const completed=await start();
+ await callTool('app_submit_quiz_attempt',env,'alice',{attemptId:completed.attemptId,expectedRevision:1});
+ const attempt=await start(), id=attempt.attemptId;
+ await callTool('app_answer_quiz_question',env,'alice',{attemptId:id,expectedRevision:1,questionId:attempt.questions[0].id,selectedOptionId:'B',confidence:2,flagged:true});
+ const reset=(owner,attemptId,expectedRevision)=>callTool('app_reset_quiz_attempt',env,owner,{attemptId,expectedRevision});
+ await assert.rejects(reset('bob',id,2),/not found/i);
+ await assert.rejects(reset('alice',id,1),/revision/i);
+ assert.equal((await reset('alice',id,2)).revision,3);
+ assert.equal((await reset('alice',id,2)).revision,3);
+ const resumed=await callTool('app_get_quiz_attempt',env,'alice',{attemptId:id});
+ assert.deepEqual(resumed.answers,{});
+ assert.deepEqual(resumed.questions,attempt.questions);
+ assert.deepEqual(await callTool('get_quiz_set',env,'alice',{quizId:bank.id}),bank);
+ await assert.rejects(reset('alice',completed.attemptId,2),/Submitted/);
+});

@@ -108,6 +108,15 @@ export async function answerQuizQuestion(env,owner,args){const row=await ownedAt
  const questions=JSON.parse(row.snapshot_json),question=questions.find(q=>q.id===args.questionId);if(!question)bad('Question does not belong to this attempt');if(question.requiresImage)await verifyRequiredQuizImage(env,owner,question);const selected=args.selectedOptionId===null||args.selectedOptionId===undefined?null:text(args.selectedOptionId,'selectedOptionId',24);if(selected&&!question.options.some(o=>o.id===selected))bad('Invalid answer option');
  const answers=JSON.parse(row.answers_json);const was=answers[question.id]??{};const confidence=args.confidence===undefined?was.confidence??null:args.confidence===null?null:integer(args.confidence,'confidence',1,3);answers[question.id]={selectedOptionId:selected,flagged:args.flagged===undefined?!!was.flagged:!!args.flagged,confidence,answeredAt:timestamp()};
  await changed(env.DB,"UPDATE quiz_attempts SET answers_json=?,revision=revision+1 WHERE id=? AND owner_id=? AND status='in_progress' AND revision=?",JSON.stringify(answers),row.id,owner,revision);return {attemptId:row.id,revision:revision+1,questionId:question.id,answer:answers[question.id]};}
+export async function resetQuizAttempt(env, owner, args){
+ const id = text(args.attemptId, 'attemptId', 120);
+ const revision = integer(args.expectedRevision, 'expectedRevision', 1, 1e9);
+ const row = await ownedAttempt(env, owner, id);
+ if(row.status !== 'in_progress') bad('Submitted quiz cannot be reset', 409);
+ if(row.revision === revision + 1 && row.answers_json === '{}') return {revision:row.revision};
+ await changed(env.DB, "UPDATE quiz_attempts SET answers_json='{}',revision=revision+1 WHERE id=? AND owner_id=? AND revision=? AND status='in_progress'", id, owner, revision);
+ return {revision:revision+1};
+}
 export async function submitQuizAttempt(env,owner,args){const row=await ownedAttempt(env,owner,text(args.attemptId,'attemptId',120));if(row.status==='submitted')return {summary:attemptSummary(row),alreadySubmitted:true};
  const revision=integer(args.expectedRevision,'expectedRevision',1,1e9);if(revision!==row.revision)bad('Attempt revision changed; reload your answers',409);
  const questions=JSON.parse(row.snapshot_json),answers=JSON.parse(row.answers_json),items=questionResults(questions,answers),correct=items.filter(x=>x.isCorrect).length,unanswered=items.filter(x=>x.unanswered).length,result={correct,total:items.length,unanswered,percent:Math.round(correct/items.length*100),items};const at=timestamp();
