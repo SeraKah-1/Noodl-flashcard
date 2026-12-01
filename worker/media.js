@@ -94,7 +94,7 @@ export async function getOwnerMedia(env,owner,id){
  if(!row)throw Error('Image not found in this account');return row;
 }
 export function mediaSummary(row){return {id:row.id,status:row.status,mime:row.mime,width:row.width,height:row.height,bytes:row.bytes,sha256:row.hash,provenance:JSON.parse(row.provenance_json),visualReview:JSON.parse(row.visual_review_json),approval:row.approval_json?JSON.parse(row.approval_json):null};}
-export async function listOwnerMedia(env,owner){const rows=await env.DB.prepare('SELECT * FROM media WHERE owner_id=? ORDER BY created_at DESC LIMIT 200').bind(owner).all();return rows.results.map(mediaSummary);}
+export async function listOwnerMedia(env,owner,{limit=200}={}){if(!Number.isInteger(limit)||limit<1||limit>1500)throw Error('Invalid media listing limit');const rows=await env.DB.prepare('SELECT * FROM media WHERE owner_id=? ORDER BY created_at DESC LIMIT ?').bind(owner,limit).all();return rows.results.map(mediaSummary);}
 // Authenticated MCP fallback for embedded views where the browser cannot fetch a private /api/media URL.
 // Small ranged R2 reads avoid returning a multi-megabyte image in a single tool response.
 export async function readOwnerMediaChunk(env,owner,id,index){

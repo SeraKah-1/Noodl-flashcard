@@ -6,8 +6,8 @@ from playwright.async_api import async_playwright
 ROOT=Path(__file__).resolve().parents[1]
 HTML=(ROOT/'public/index.html').read_text().replace('<link rel="stylesheet" href="/styles.css" />','').replace('<script type="module" src="/app.js"></script>','')
 CSS=(ROOT/'public/styles.css').read_text().split('\n',1)[1]
-SHARED=(ROOT/'shared/logic.js').read_text().replace('export ', '')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')
-APP=(ROOT/'public/app.js').read_text().replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
+SHARED=(ROOT/'shared/logic.js').read_text().replace('export ', '')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')+'\n'+(ROOT/'public/visualMapsView.js').read_text().replace('export ','')
+APP=(ROOT/'public/app.js').read_text().replace("import {visualMapLibrary,visualMapReader} from '/visualMapsView.js';",'').replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
 DECK=json.loads((ROOT/'examples/OSCE_TILIK_DEMO_NOT_OFFICIAL.json').read_text())
 DECK['id']='osce-demo';DECK['revision']=1
 for idx,card in enumerate(DECK['cards']):card.update(id='osce-'+str(idx+1),position=idx)
@@ -32,14 +32,14 @@ async def run():
    await page.locator('[data-procedure-view="sequence"]').click()
    assert 'Apa tindakan selanjutnya?' in await page.locator('.flash-face.front').inner_text()
    assert 'Apa yang perlu dilakukan' not in await page.locator('.flash-face.front').inner_text()
-   await page.screenshot(path=f'/mnt/data/noodl-flashcards-v0.6-osce-{width}-front.png',full_page=True)
+   await page.screenshot(path=f'/tmp/noodl-flashcards-v0.6-osce-{width}-front.png',full_page=True)
    await page.locator('#playerFlip').click()
    assert await page.locator('.flash-face.front').get_attribute('aria-hidden')=='true'
    assert 'Sapa pasien' in await page.locator('.flash-face.back').inner_text()
    assert 'Sumber:' in await page.locator('.flash-face.back').inner_text()
    await page.wait_for_timeout(540)
    assert await page.locator('.flash-face.back').get_attribute('aria-hidden')=='false'
-   await page.screenshot(path=f'/mnt/data/noodl-flashcards-v0.6-osce-{width}-back.png',full_page=True)
+   await page.screenshot(path=f'/tmp/noodl-flashcards-v0.6-osce-{width}-back.png',full_page=True)
    await page.locator('[data-rating="3"]').click()
    await page.wait_for_timeout(290)
    assert '2 / 5' in await page.locator('.session-sub').inner_text()

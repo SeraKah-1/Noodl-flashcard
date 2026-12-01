@@ -6,15 +6,15 @@ from playwright.async_api import async_playwright
 ROOT=Path(__file__).resolve().parents[1]
 HTML=(ROOT/'public/index.html').read_text().replace('<link rel="stylesheet" href="/styles.css" />','').replace('<script type="module" src="/app.js"></script>','')
 CSS=(ROOT/'public/styles.css').read_text().split('\n',1)[1]
-APP=(ROOT/'public/app.js').read_text().replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
-SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')
+APP=(ROOT/'public/app.js').read_text().replace("import {visualMapLibrary,visualMapReader} from '/visualMapsView.js';",'').replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
+SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')+'\n'+(ROOT/'public/visualMapsView.js').read_text().replace('export ','')
 async def main():
  async with async_playwright() as p:
   browser=await p.chromium.launch(headless=True,executable_path='/usr/bin/chromium',args=['--no-sandbox'])
   page=await browser.new_page(viewport={'width':390,'height':844})
   errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
   await page.set_content(HTML);await page.add_style_tag(content=CSS)
-  file=Path('/mnt/data/serologi-tifoid-visual-candidates/images/slide-06.png') if Path('/mnt/data/serologi-tifoid-visual-candidates/images/slide-06.png').exists() else ROOT/'tests/fixtures/axon-sample.png'
+  file=Path('/tmp/serologi-tifoid-visual-candidates/images/slide-06.png') if Path('/tmp/serologi-tifoid-visual-candidates/images/slide-06.png').exists() else ROOT/'tests/fixtures/axon-sample.png'
   hashed=list(hashlib.sha256(file.read_bytes()).digest())
   await page.add_script_tag(content='Object.defineProperty(window.crypto,"subtle",{configurable:true,value:{digest:async()=>new Uint8Array('+str(hashed)+').buffer}});')
   await page.add_script_tag(content='''window._calls=[];window._uploaded='';window._expected=0;
@@ -54,7 +54,7 @@ async def main():
   await page.locator('#fullPreview').wait_for()
   assert await page.locator('#fullPreview').evaluate('(img)=>img.complete&&img.naturalWidth>30'), 'Preview must decode actual slide'
   assert await page.locator('#approveForm').count()==0, 'Manual approval must not be present'
-  await page.screenshot(path='/mnt/data/noodl-flashcards-v0.4-upload-preview.png',full_page=True)
+  await page.screenshot(path='/tmp/noodl-flashcards-v0.4-upload-preview.png',full_page=True)
   assert not errors,errors
   print('PASS real browser file picker -> base64 chunk MCP -> stored image without manual approval; no native host transfer available',data)
   await browser.close()

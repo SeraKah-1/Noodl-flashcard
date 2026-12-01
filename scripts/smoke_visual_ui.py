@@ -8,8 +8,8 @@ from playwright.async_api import async_playwright
 ROOT=Path(__file__).resolve().parents[1]
 HTML=(ROOT/'public/index.html').read_text().replace('<link rel="stylesheet" href="/styles.css" />','').replace('<script type="module" src="/app.js"></script>','')
 CSS=(ROOT/'public/styles.css').read_text().split('\n',1)[1]
-APP=(ROOT/'public/app.js').read_text().replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
-SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')
+APP=(ROOT/'public/app.js').read_text().replace("import {visualMapLibrary,visualMapReader} from '/visualMapsView.js';",'').replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
+SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')+'\n'+(ROOT/'public/visualMapsView.js').read_text().replace('export ','')
 fixture='data:image/png;base64,'+base64.b64encode((ROOT/'tests/fixtures/axon-sample.png').read_bytes()).decode()
 async def main():
  async with async_playwright() as p:
@@ -28,7 +28,7 @@ async def main():
   assert 'attach_visual_to_card' in calls,calls
   assert await page.evaluate('window._bindingStatus')=='attached'
   assert await page.locator('input[name="sourceMatches"]').count()==0
-  await page.screenshot(path='/mnt/data/noodl-v0.9-media-audit.png',full_page=True)
+  await page.screenshot(path='/tmp/noodl-v0.9-media-audit.png',full_page=True)
   assert not errors,errors
   print('PASS UI: double-check attachment without user approval form (mocked MCP host)')
   await browser.close()

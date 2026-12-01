@@ -13,8 +13,8 @@ from playwright.async_api import async_playwright
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / "public/index.html").read_text().replace('<link rel="stylesheet" href="/styles.css" />','').replace('<script type="module" src="/app.js"></script>','')
 CSS = (ROOT / "public/styles.css").read_text().split("\n", 1)[1]
-SHARED = (ROOT / "shared/logic.js").read_text().replace('export ', '')
-APP = (ROOT / "public/app.js").read_text().replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';", '')
+SHARED = (ROOT / "shared/logic.js").read_text().replace('export ', '') + "\n" + (ROOT / "public/visualMapsView.js").read_text().replace("export ", "")
+APP = (ROOT / "public/app.js").read_text().replace("import {visualMapLibrary,visualMapReader} from '/visualMapsView.js';", "").replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';", '')
 
 async def run():
     async with async_playwright() as p:

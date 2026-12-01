@@ -8,8 +8,8 @@ from playwright.async_api import async_playwright
 ROOT=Path(__file__).resolve().parents[1]
 HTML=(ROOT/'public/index.html').read_text().replace('<link rel="stylesheet" href="/styles.css" />','').replace('<script type="module" src="/app.js"></script>','')
 CSS=(ROOT/'public/styles.css').read_text().split('\n',1)[1]
-SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')
-APP=(ROOT/'public/app.js').read_text()
+SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')+'\n'+(ROOT/'public/visualMapsView.js').read_text().replace('export ','')
+APP=(ROOT/'public/app.js').read_text().replace("import {visualMapLibrary,visualMapReader} from '/visualMapsView.js';",'')
 APP=APP.replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
 PNG='data:image/png;base64,'+base64.b64encode((ROOT/'tests/fixtures/axon-sample.png').read_bytes()).decode()
 
@@ -41,7 +41,7 @@ async def run_case(browser,w,h):
  if w in (1366,390):
   await page.locator('#toast').evaluate("el=>el.classList.remove('show')")
   await page.wait_for_timeout(350)
-  await page.screenshot(path=f'/mnt/data/noodl-v0.11-front-{w}.png',full_page=True)
+  await page.screenshot(path=f'/tmp/noodl-v0.11-front-{w}.png',full_page=True)
  await page.locator('.flash-face.front img[data-zoom]').click()
  assert await page.locator('#visualViewer').is_visible()
  await page.locator('#zoomIn').click();await page.locator('#zoomIn').click()
@@ -49,7 +49,7 @@ async def run_case(browser,w,h):
  if w in (1366,390):
   await page.locator('#toast').evaluate("el=>el.classList.remove('show')")
   await page.wait_for_timeout(350)
-  await page.screenshot(path=f'/mnt/data/noodl-v0.11-zoom-{w}.png',full_page=True)
+  await page.screenshot(path=f'/tmp/noodl-v0.11-zoom-{w}.png',full_page=True)
  box=await page.locator('#imageZoomViewport').bounding_box()
  x,y=box['x']+box['width']/2,box['y']+box['height']/2
  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+45,y+25,steps=8);await page.mouse.up()
@@ -69,7 +69,7 @@ async def run_case(browser,w,h):
  assert await page.locator('#questionVisualGate').count()==0, 'Optional image cannot become required for next card'
  await page.locator('#playerFlip').click();await page.locator('[data-rating="2"]').click()
  assert await page.locator('.page-title').count()==1, 'Session must complete'
- if w in (1366,390):await page.screenshot(path=f'/mnt/data/noodl-v0.11-browser-{w}.png',full_page=True)
+ if w in (1366,390):await page.screenshot(path=f'/tmp/noodl-v0.11-browser-{w}.png',full_page=True)
  assert not errors,errors
  print(f'PASS {w}x{h}: text-only, optional, visual front, required missing, zoom/pan, rating guard')
  await ctx.close()

@@ -1,0 +1,41 @@
+{
+  "operationId": "replace-with-new-unique-uuid",
+  "title": "Asma — gambaran besar",
+  "layout": "mindmap",
+  "folderId": null,
+  "nodes": [
+    {
+      "id": "asma",
+      "parentId": null,
+      "label": "Asma",
+      "summary": "Konsep induk yang menjadi titik masuk peta.",
+      "detail": "Gunakan modul atau pedoman nyata untuk penjelasan materi klinis yang akan dipelajari.",
+      "imageAssetId": null,
+      "imageRequirement": "none",
+      "source": null
+    },
+    {
+      "id": "mekanisme",
+      "parentId": "asma",
+      "label": "Mekanisme",
+      "summary": "Ringkasan mekanisme berdasarkan dokumen asli.",
+      "detail": "ChatGPT sebaiknya mengisi uraian yang diperiksa terhadap sumber.",
+      "imageAssetId": null,
+      "imageRequirement": "optional",
+      "source": null
+    },
+    {
+      "id": "gejala",
+      "parentId": "asma",
+      "label": "Gejala",
+      "summary": "Temuan yang perlu diingat sesuai materi.",
+      "imageAssetId": null,
+      "imageRequirement": "none",
+      "source": null
+    }
+  ],
+  "edges": [
+    {"from": "asma", "to": "mekanisme", "label": "memiliki mekanisme"},
+    {"from": "asma", "to": "gejala", "label": "bermanifestasi sebagai"}
+  ]
+}

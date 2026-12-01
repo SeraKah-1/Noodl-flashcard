@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {callTool,TOOLS} from '../worker/index.js';
-function envFixture(){const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');for(const name of ['0001.sql','0002_visual_validation.sql','0003_chunked_media_upload.sql','0004_folders.sql','0005_deep_cards.sql','0006_retire_media_approval.sql','0007_deck_shares.sql','0008_batch_quiz.sql'])sqlite.exec(readFileSync('migrations/'+name,'utf8'));const DB={prepare(sql){return {bind(...args){return {sql,args,first:async()=>sqlite.prepare(sql).get(...args),all:async()=>({results:sqlite.prepare(sql).all(...args)}),run:async()=>{const r=sqlite.prepare(sql).run(...args);return {meta:{changes:r.changes}}}}}}},async batch(st){sqlite.exec('BEGIN');try{const results=st.map(p=>{const r=sqlite.prepare(p.sql).run(...p.args);return {meta:{changes:r.changes}}});sqlite.exec('COMMIT');return results;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};return {DB,sqlite};}
+function envFixture(){const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');for(const name of ['0001.sql','0002_visual_validation.sql','0003_chunked_media_upload.sql','0004_folders.sql','0005_deep_cards.sql','0006_retire_media_approval.sql','0007_deck_shares.sql','0008_batch_quiz.sql','0009_visual_maps.sql'])sqlite.exec(readFileSync('migrations/'+name,'utf8'));const DB={prepare(sql){return {bind(...args){return {sql,args,first:async()=>sqlite.prepare(sql).get(...args),all:async()=>({results:sqlite.prepare(sql).all(...args)}),run:async()=>{const r=sqlite.prepare(sql).run(...args);return {meta:{changes:r.changes}}}}}}},async batch(st){sqlite.exec('BEGIN');try{const results=st.map(p=>{const r=sqlite.prepare(p.sql).run(...p.args);return {meta:{changes:r.changes}}});sqlite.exec('COMMIT');return results;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};return {DB,sqlite};}
 const q=(stem='Which statement is correct?')=>({stem,options:[{id:'A',text:'Option one'},{id:'B',text:'Option two'},{id:'C',text:'Option three'}],correctOptionId:'B',explanation:'Option two is correct because the example defines it so.',distractorExplanations:{A:'A is incorrect.',C:'C is incorrect.'},source:{document:'DEMO ONLY',page:2},tags:['demo']});
 async function set(env,owner='alice'){const r=await callTool('create_quiz_set',env,owner,{title:'Quiz contoh',questions:[q(),q('Second question') ]});return await callTool('get_quiz_set',env,owner,{quizId:r.quizId});}
 
@@ -108,7 +108,7 @@ test('MCP can reorder existing questions for new sessions with revision protecti
  const reversed=[...original].reverse();
  const args={quizId:quiz.id,expectedRevision:quiz.revision};
  const previous=await callTool('app_start_quiz_attempt',env,'alice',{quizId:quiz.id});
- await assert.rejects(callTool('update_quiz_set',env,'alice',{...args,questionOrder:[original[0],original[0]]}),/exactly once/);
+ await assert.rejects(callTool('update_quiz_set',env,'alice',{...args,questionOrder:[original[0],original[0]]}),/Duplicate questionOrder IDs/);
  await callTool('update_quiz_set',env,'alice',{...args,questionOrder:reversed});
  await assert.rejects(callTool('update_quiz_set',env,'alice',{...args,questionOrder:original}),/revision/i);
  const next=await callTool('app_start_quiz_attempt',env,'alice',{quizId:quiz.id});

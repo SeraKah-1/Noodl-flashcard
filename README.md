@@ -1,6 +1,6 @@
 # Noodl Flashcards
 
-Noodl Flashcards adalah aplikasi flashcard untuk menyimpan dan meninjau kartu yang dibuat bersama ChatGPT. Versi kode ini adalah **v0.13.1**. Aplikasi mendukung deck dan folder, review dengan timer dan riwayat, kartu teks, Deep Cards, serta gambar opsional di sisi depan dan belakang kartu. Menu Quiz punya bank soal, folder, dan riwayat percobaan sendiri.
+Noodl Flashcards adalah aplikasi flashcard untuk menyimpan dan meninjau kartu yang dibuat bersama ChatGPT. Versi kode ini adalah **v0.15.0**. Aplikasi mendukung deck dan folder, review dengan timer dan riwayat, kartu teks, Deep Cards, serta gambar opsional di sisi depan dan belakang kartu. Menu Quiz punya bank soal, folder, dan riwayat percobaan sendiri.
 
 - **Repo GitHub** · [SeraKah-1/Noodl-flashcard](https://github.com/SeraKah-1/Noodl-flashcard)
 - **Aplikasi di ChatGPT Sites** · [Noodl Flashcards](https://noodl-flashcards.sire-e.chatgpt.site)
@@ -14,6 +14,7 @@ Noodl Flashcards adalah aplikasi flashcard untuk menyimpan dan meninjau kartu ya
 | API, autentikasi, dan alat MCP | [worker/index.js](worker/index.js), [docs/MCP_WORKFLOW.md](docs/MCP_WORKFLOW.md), [tests/mcp.test.mjs](tests/mcp.test.mjs) |
 | Gambar depan/belakang dan alur unggah | [Spesifikasi v0.11](docs/OPTIONAL_VISUAL_CARDS_v0.11.md), [contoh payload](examples/OPTIONAL_VISUAL_CARDS_v0.11.json), [alur Direct MCP Media](docs/DIRECT_MCP_MEDIA_v0.10.md) |
 | Bank soal, sesi Quiz, dan analisis jawaban | [worker/quizzes.js](worker/quizzes.js), [panduan v0.13](docs/BATCH_QUIZ_v0.13.md) |
+| Visual Maps | [Panduan](docs/VISUAL_MAPS_v0.15.md), [worker/visualMaps.js](worker/visualMaps.js) |
 | Penyimpanan D1 dan R2 serta deployment | [migrations/](migrations/), [wrangler.jsonc.example](wrangler.jsonc.example), [panduan deployment](docs/DEPLOYMENT.md) |
 
 Gunakan kode dan pengujian versi saat ini untuk memeriksa perilaku aplikasi sebelum mengandalkan catatan rilis lama di bawah. Untuk tugas yang menyentuh data tersimpan, pertahankan kompatibilitas kartu teks dan deck OSCE yang sudah ada. Periksa akses ke aplikasi dan alat MCP secara terpisah dari akses ke repo GitHub.
@@ -31,13 +32,29 @@ npm run build
 
 ## Catatan rilis
 
-### Noodl Flashcards v0.13.1 — Batch Scroll Quiz
+# Noodl Flashcards v0.15 — Visual Maps
+
+Visual Maps adalah ruang belajar ketiga, terpisah dari Flashcards dan Batch Quiz. ChatGPT dapat menyimpan peta terstruktur lewat MCP (`create_visual_map`, `get_visual_map`, `patch_visual_map`), dan Noodl merender **mindmap, flowchart, atau comparison** secara interaktif. Learn Mode membuka konsep; Quick Review menyembunyikan detail sampai diminta. Sumber dan gambar dari media R2 **opsional**, sehingga peta teks biasa tidak pernah gagal hanya karena tidak ada gambar. Folder Visual Maps juga terpisah dari folder Deck dan Quiz.
+
+**Migrasi baru:** `migrations/0009_visual_maps.sql` pada D1 yang sama. Simpan R2 serta data 17 deck/Quiz yang sudah ada. Deploy Worker, seluruh aset `public/`, dan katalog MCP bersama; **kode sumber ini bukan bukti produksi sudah terpasang**. Source v0.15 ini berbasis v0.14 lokal yang memuat perubahan GitHub sampai fitur reset/delete Quiz; jangan menimpa branch GitHub tanpa merge. Dokumentasi lengkap: [docs/VISUAL_MAPS_v0.15.md](docs/VISUAL_MAPS_v0.15.md).
+
+---
+
+# Noodl Flashcards v0.14 — Bank Quiz hingga 1.000 soal
+
+Batch Quiz mendukung **1.000 pertanyaan per bank** tanpa memuat seluruh pertanyaan pada layar. Buat 1–100 soal dengan MCP `create_quiz_set`, kemudian tambahkan 1–50 soal per operasi melalui `append_quiz_questions` yang terlindungi `operationId` dan revisi. Baca bank dengan `list_quiz_questions` (maksimal 50 soal per halaman). Ujian dapat mengambil seluruh bank jika muat dalam batas D1, atau bagian 250 soal; pembahasan dan analisis kesalahan dipaginasi. Kartu flashcard, riwayat SRS, folder, dan desain Noodl tidak diubah. Lihat [panduan lengkap v0.14](docs/LARGE_QUIZ_BANKS_v0.14.md).
+
+**Kode sumber bukan bukti deployment produksi.** Upgrade dari v0.13.1 tidak memerlukan migrasi D1 baru, tetapi Worker, UI, dan katalog MCP harus dirilis bersama. Commit GitHub setelah v0.13.1 perlu digabung, bukan ditimpa dengan snapshot lama.
+
+---
+
+# Noodl Flashcards v0.13.1 — Batch Scroll Quiz
 
 Batch Quiz now displays 10, 20 (default), or 50 questions per scrollable page, with quick jump, next-unanswered, revision-safe queued saves and unchanged private quiz history. Flashcard review and sharing remain separate. See [release guide](docs/BATCH_SCROLL_QUIZ_v0.13.1.md). Optional per-question clues from the December 1 GitHub update are retained.
 
-### v0.13 — Batch Quiz & Quiz History
+# Noodl Flashcards v0.13 — Batch Quiz & Quiz History
 
-A separate **Quiz** menu and Quiz-only folder library now coexist with the original Flashcards app, in the existing violet/cream design. ChatGPT can author and edit 1–100 multiple-choice questions in a bank, and read exactly which options the owner chose after quiz submission for later error discussion. The owner can resume a saved batch, flag questions, optionally mark confidence (Menebak/Ragu/Yakin), submit for server-side scoring, and reopen immutable attempt history. Single-best-answer questions require a rationale; images are optional unless the question explicitly depends on them. Flashcard SRS, cards, folders, media and sharing are unchanged.
+**Additive source release; not a production deployment.** A separate **Quiz** menu and Quiz-only folder library now coexist with the original Flashcards app, in the existing violet/cream design. ChatGPT can author and edit 1–100 multiple-choice questions in a bank, and read exactly which options the owner chose after quiz submission for later error discussion. The owner can resume a saved batch, flag questions, optionally mark confidence (Menebak/Ragu/Yakin), submit for server-side scoring, and reopen immutable attempt history. Single-best-answer questions require a rationale; images are optional unless the question explicitly depends on them. Flashcard SRS, cards, folders, media and sharing are unchanged.
 
 - **Migration:** apply only `migrations/0008_batch_quiz.sql` when upgrading an existing v0.12 D1. Keep the same D1 **and** R2; back up before upgrade.
 - **MCP:** `create_quiz_set`, `get_quiz_set`, `update_quiz_set`, `list_quiz_folders`, `list_quiz_attempts`, `get_quiz_attempt_analysis` and related folder tools. In-progress answer tools are **app-only**, with answer keys hidden in player payloads.

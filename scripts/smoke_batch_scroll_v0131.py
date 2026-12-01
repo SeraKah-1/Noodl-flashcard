@@ -2,13 +2,12 @@
 """End-to-end browser regression for multi-question pages; local saves and cloud backend are separately tested."""
 import asyncio
 from pathlib import Path
-from tempfile import gettempdir
 from playwright.async_api import async_playwright
 ROOT=Path(__file__).resolve().parents[1]
 HTML=(ROOT/'public/index.html').read_text().replace('<link rel="stylesheet" href="/styles.css" />','').replace('<script type="module" src="/app.js"></script>','')
 CSS=(ROOT/'public/styles.css').read_text().split('\n',1)[1]
-SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')
-APP=(ROOT/'public/app.js').read_text().replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
+SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')+'\n'+(ROOT/'public/visualMapsView.js').read_text().replace('export ','')
+APP=(ROOT/'public/app.js').read_text().replace("import {visualMapLibrary,visualMapReader} from '/visualMapsView.js';",'').replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
 APP=APP.replace(' return localQuizCall(name,args);'," if(name==='answer')await new Promise(resolve=>setTimeout(resolve,60)); return localQuizCall(name,args);",1)
 INIT='''state.initialized=true;state.backend='local';state.ownerId='local';state.decks=[demoDeck()];state.folders=[];state.reviews=[];const first=demoQuiz();first.questions=Array.from({length:61},(_,i)=>({ ...first.questions[0], id:'dq-batch-'+(i+1), stem:'Soal panjang nomor '+(i+1)+'. '+('Kalimat contoh untuk uji scroll. '.repeat(8)), clue:i===0?'Bandingkan angka sebelum menjawab.':undefined }));state.quizzes=[first];state.quizFolders=[];state.quizAttempts=[];state.quizHistoryRecords=[];window.__batchTestState=state;renderStatus();render();'''
 async def test(browser,width,height):
@@ -31,7 +30,7 @@ async def test(browser,width,height):
     await page.wait_for_function("window.__batchTestState.quizPendingActions.length===0")
     assert '6 / 61 terjawab' in await page.locator('[data-quiz-counter]').inner_text()
     await page.locator('.quiz-batch-question[data-question-index="2"]').scroll_into_view_if_needed()
-    await page.screenshot(path=f'{gettempdir()}/noodl-v0.13.1-scroll-{width}.png',full_page=False)
+    await page.screenshot(path=f'/tmp/noodl-v0.13.1-scroll-{width}.png',full_page=False)
     assert await page.locator('.quiz-batch-question').count()==20
     await page.locator('.quiz-index-drawer summary').click()
     await page.locator('[data-quiz-action="jump"][data-index="30"]').click()
@@ -55,11 +54,12 @@ async def test(browser,width,height):
     page.once('dialog',lambda dlg:asyncio.create_task(dlg.accept()))
     await page.locator('[data-quiz-action="submit"]').click()
     await page.locator('.quiz-result-score').wait_for()
-    assert await page.locator('.quiz-analysis').count()==61
+    assert await page.locator('.quiz-analysis').count()==20
+    assert await page.locator('[data-quiz-action="result-next"]').count()==1
     await page.locator('[data-quiz-action="history"]').first.click()
     assert await page.locator('.quiz-history-row').count()==1
     assert not errors, errors
-    await page.screenshot(path=f'{gettempdir()}/noodl-v0.13.1-batch-{width}.png',full_page=False)
+    await page.screenshot(path=f'/tmp/noodl-v0.13.1-batch-{width}.png',full_page=False)
     print(f'PASS {width}x{height}: 61 questions, 20/10 page sizes, 7 saved answers, jump, resume, submit, history')
     await context.close()
 async def main():

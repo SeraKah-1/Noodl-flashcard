@@ -8,8 +8,8 @@ from playwright.async_api import async_playwright
 ROOT=Path(__file__).resolve().parents[1]
 HTML=(ROOT/'public/index.html').read_text().replace('<link rel="stylesheet" href="/styles.css" />','').replace('<script type="module" src="/app.js"></script>','')
 CSS=(ROOT/'public/styles.css').read_text().split('\n',1)[1]
-SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')
-APP=(ROOT/'public/app.js').read_text().replace("function looksEmbedded(){return window.parent!==window||new URLSearchParams(location.search).get('embedded')==='1'}","function looksEmbedded(){return true}").replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
+SHARED=(ROOT/'shared/logic.js').read_text().replace('export ','')+'\n'+(ROOT/'shared/mediaPolicy.js').read_text().replace('export ','')+'\n'+(ROOT/'public/visualMapsView.js').read_text().replace('export ','')
+APP=(ROOT/'public/app.js').read_text().replace("import {visualMapLibrary,visualMapReader} from '/visualMapsView.js';",'').replace("function looksEmbedded(){return window.parent!==window||new URLSearchParams(location.search).get('embedded')==='1'}","function looksEmbedded(){return true}").replace("import {CardClock,dueClues,dragRating,replayReviews,isProcedureDeck,orderedProcedureCards,backPagesFor,nextBackPage} from '/shared/logic.js';",'').replace("import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/mediaPolicy.js';",'')
 mock="""
 let _number=0;
 Object.defineProperty(window.crypto,'randomUUID',{configurable:true,value:()=>`00000000-0000-4000-8000-${String(++_number).padStart(12,'0')}`});
@@ -67,7 +67,7 @@ async def run(browser,width,height):
  await page.locator('[data-revoke-share]').click()
  assert await page.locator('[data-revoke-share]').count()==0
  if width in [1366,390]:
-  await page.screenshot(path=f'/mnt/data/noodl-v0.12-share-{width}.png',full_page=True)
+  await page.screenshot(path=f'/tmp/noodl-v0.12-share-{width}.png',full_page=True)
  await page.locator('#shareClose').click()
  assert errors==[],errors
  print('PASS',width,height,'previous no duplicate review, in-app back, refresh, create/revoke link')
