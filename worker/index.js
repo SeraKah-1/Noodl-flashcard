@@ -1,4 +1,4 @@
-import {listCanvases,getCanvas,getCanvasFull,getCanvasBlock,createCanvas,patchCanvas,deleteCanvas,listCanvasFolders,createCanvasFolder,canvasSnapshot} from './canvas.js';
+import {listCanvases,getCanvas,getCanvasFull,getCanvasBlock,createCanvas,patchCanvas,deleteCanvas,listCanvasFolders,createCanvasFolder,canvasSnapshot,inspectCanvas,reportCanvasRender} from './canvas.js';
 import {quizSnapshot,listQuizQuestions,getQuizQuestionOrder,appendQuizQuestions,resetQuizAttempt,deleteQuizAttempt,listQuizFolders,createQuizFolder,renameQuizFolder,moveQuizFolder,deleteQuizFolder,moveQuizSet,listQuizSets,getQuizSet,createQuizSet,updateQuizSet,startQuizAttempt,getQuizAttempt,answerQuizQuestion,saveQuizAnswers,submitQuizAttempt,listQuizAttempts,getQuizAttemptAnalysis} from './quizzes.js';
 import {mediaRequirementOf} from '../shared/mediaPolicy.js';
 import {createDeckShare,listDeckShares,revokeDeckShare,getSharedDeck,serveSharedImage} from './sharing.js';
@@ -327,8 +327,10 @@ const provenanceSchema={
 export const TOOLS=[
  tool('list_canvases','List owned canvases.',{query:schema,folderId:schema,offset:{type:'integer'},limit:{type:'integer'}},[],{readOnly:true}),
  tool('get_canvas','Read paginated block metadata, coordinates, connections, revision. Read code with get_canvas_block.',{canvasId:schema,offset:{type:'integer'},limit:{type:'integer'}},['canvasId'],{readOnly:true}),
+ tool('inspect_canvas','Inspect bounds, overlaps and browser-reported Mermaid render status. not_rendered means no current browser report; not a server parser.',{canvasId:schema},['canvasId'],{readOnly:true}),
+ tool('app_report_canvas_render','Record source-hash-bound browser rendering diagnostics.',{canvasId:schema,blockId:schema,sourceHash:schema,status:{type:'string',enum:['ok','error']},width:{type:'number'},height:{type:'number'},error:schema},['canvasId','blockId','sourceHash','status'],{appOnly:true}),
  tool('get_canvas_block','Read a block including source.',{canvasId:schema,blockId:schema},['canvasId','blockId'],{readOnly:true}),
- tool('create_canvas','Create independent Mermaid, image, note and group blocks. One concept per diagram; overview first. Fields: id,type,title,code,text,source,imageAssetId,groupId,x,y,width,height,order,locked,placement. placement={mode:auto|absolute|right_of|below|inside_group,anchorId}. Mermaid 10.9.6, no init/frontmatter/click directives. Use real owned image IDs. Up to 50 blocks per call.',{...op,title:schema,folderId:{type:['string','null']},blocks:{type:'array',maxItems:50,items:{type:'object',additionalProperties:true}},edges:{type:'array',items:{type:'object',additionalProperties:true}}},['operationId','title','blocks']),
+ tool('create_canvas','Create independent Mermaid, image, note and group blocks. One concept per diagram; overview first. Fields: id,type,title,code,text,source,imageAssetId,groupId,x,y,width,height,order,review,locked,placement. placement={mode:auto|absolute|right_of|below|inside_group,anchorId}. Mermaid 10.9.6, no init/frontmatter/click directives. Use real owned image IDs. Up to 50 blocks per call.',{...op,title:schema,folderId:{type:['string','null']},blocks:{type:'array',maxItems:50,items:{type:'object',additionalProperties:true}},edges:{type:'array',items:{type:'object',additionalProperties:true}}},['operationId','title','blocks']),
  tool('patch_canvas','Revision guarded atomic patch. Ops add_block with block, update_block with blockId and fields, move_block with blockId,x,y, remove_block with blockId, add_edge/remove_edge with edge {from,to,label}, auto_layout with optional blockIds, set_title, set_folder. Reuse operationId only for exact retry.',{...op,canvasId:schema,expectedRevision:{type:'integer',minimum:1},changes:{type:'array',minItems:1,maxItems:100,items:{type:'object',additionalProperties:true}}},['operationId','canvasId','expectedRevision','changes']),
  tool('delete_canvas','Soft-delete one owned canvas only after explicit request.',{...op,canvasId:schema,expectedRevision:{type:'integer'}},['operationId','canvasId','expectedRevision'],{destructive:true}),
  tool('list_canvas_folders','List Canvas folders.',{},[],{readOnly:true}),
@@ -412,6 +414,8 @@ export async function callTool(name,env,owner,args={}){
  switch(name){
   case 'list_canvases':return await listCanvases(env,owner,args);
  case 'get_canvas':return await getCanvas(env,owner,args);
+ case 'inspect_canvas':return await inspectCanvas(env,owner,args);
+ case 'app_report_canvas_render':return await reportCanvasRender(env,owner,args);
  case 'get_canvas_block':return await getCanvasBlock(env,owner,args);
  case 'create_canvas':return await createCanvas(env,owner,args);
  case 'patch_canvas':return await patchCanvas(env,owner,args);
@@ -419,7 +423,7 @@ export async function callTool(name,env,owner,args={}){
  case 'list_canvas_folders':return await listCanvasFolders(env,owner);
  case 'create_canvas_folder':return await createCanvasFolder(env,owner,args);
  case 'app_get_canvas':return await getCanvasFull(env,owner,args);
- case 'get_capabilities':return {version:'0.16.0',procedureDecks:{ordered:true,cardLevelSource:true,untimed:true,unhintedSequenceRecall:true,separateQuizEngine:true},folders:{nested:true,maximumDepth:6,safeDelete:true,mcpTools:true},layeredCards:{fullScroll:true,explanationSections:true,readerPanel:true,legacyBackPreserved:true},deepCards:{backPages:true,maximumExtraPages:12,backSwipeNavigates:true,visualValidationPerPage:true},mcpContentEditing:{getCard:true,paginatedDeck:true,search:true,patch:true,revisionGuarded:true},quiz:{maxQuestionsPerBank:1000,appendQuestionsPerCall:50,rangeSessions:true,paginatedMcpQuestionReading:true,optionalClue:true,singleBestAnswer:true,questionsPerPage:[10,20,50],defaultQuestionsPerPage:20,separateFolders:true,serverGraded:true,immutableAttemptSnapshots:true,mcpErrorAnalysis:true},canvas:{enabled:true,renderer:'Mermaid 10.9.6',blockTypes:['mermaid','image','note','group'],coordinates:true,maxBlocks:2000,legacyMapsArchived:true},content:'flashcards plus batch quiz plus canvas',aiProviderCalls:false,imageTypes:['image/png','image/jpeg','image/webp'],maxImageBytes:4_000_000,mediaApproval:'none_automated_integrity_and_two_model_reports',sharing:{liveReadOnlyLinks:true,revocable:true,expiryDaysMax:90,privateReviews:true},visualCards:{imagesOptional:true,frontAndBack:true,requiredForQuestionExplicit:true,reviewBlockedWhenMissing:true,zoomPan:true},mediaIngest:'direct_mcp_bytes_or_chunks',requiresHostTransferredFileId:false,manualApprovalRequired:false,chunkBytes:98304,preRevealSwipe:true,timerSeconds:20,clueSeconds:[5,10,15],decks:true};
+ case 'get_capabilities':return {version:'0.17.0',procedureDecks:{ordered:true,cardLevelSource:true,untimed:true,unhintedSequenceRecall:true,separateQuizEngine:true},folders:{nested:true,maximumDepth:6,safeDelete:true,mcpTools:true},layeredCards:{fullScroll:true,explanationSections:true,readerPanel:true,legacyBackPreserved:true},deepCards:{backPages:true,maximumExtraPages:12,backSwipeNavigates:true,visualValidationPerPage:true},mcpContentEditing:{getCard:true,paginatedDeck:true,search:true,patch:true,revisionGuarded:true},quiz:{maxQuestionsPerBank:1000,appendQuestionsPerCall:50,rangeSessions:true,paginatedMcpQuestionReading:true,optionalClue:true,singleBestAnswer:true,questionsPerPage:[10,20,50],defaultQuestionsPerPage:20,separateFolders:true,serverGraded:true,immutableAttemptSnapshots:true,mcpErrorAnalysis:true},canvas:{enabled:true,renderer:'Mermaid 10.9.6',blockTypes:['mermaid','image','note','group'],coordinates:true,maxBlocks:2000,legacyMapsArchived:true,perBlockStorage:true,clientRenderDiagnostics:true},content:'flashcards plus batch quiz plus canvas',aiProviderCalls:false,imageTypes:['image/png','image/jpeg','image/webp'],maxImageBytes:4_000_000,mediaApproval:'none_automated_integrity_and_two_model_reports',sharing:{liveReadOnlyLinks:true,revocable:true,expiryDaysMax:90,privateReviews:true},visualCards:{imagesOptional:true,frontAndBack:true,requiredForQuestionExplicit:true,reviewBlockedWhenMissing:true,zoomPan:true},mediaIngest:'direct_mcp_bytes_or_chunks',requiresHostTransferredFileId:false,manualApprovalRequired:false,chunkBytes:98304,preRevealSwipe:true,timerSeconds:20,clueSeconds:[5,10,15],decks:true};
   case 'list_decks':return {decks:await listDecks(env.DB,owner)};
   case 'list_quiz_sets':return {quizSets:await listQuizSets(env,owner)};
   case 'get_quiz_set':return await getQuizSet(env,owner,args);
@@ -531,7 +535,7 @@ export async function handleMcp(req,env){
  const id=rpc.id??null;let result;
  switch(rpc.method){
   case 'server/discover':result={supportedVersions:['2026-07-28'],capabilities:{tools:{},resources:{}}};break;
-  case 'initialize':result={protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'noodl-flashcards',version:'0.16.0'}};break;
+  case 'initialize':result={protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'noodl-flashcards',version:'0.17.0'}};break;
   case 'notifications/initialized':return new Response(null,{status:202});
   case 'ping':result={};break;
   case 'tools/list':result={tools:TOOLS};break;
@@ -562,6 +566,7 @@ export async function handleApi(req,env){
  if(req.method==='GET'&&path==='/api/snapshot')return replyJson(await snapshot(env,owner));
  if(req.method==='GET'&&path==='/api/canvases')return replyJson(await canvasSnapshot(env,owner));
  if(req.method==='POST'&&path==='/api/canvases')return replyJson(await createCanvas(env,owner,await parseBody(req)),201);
+ if(req.method==='POST'&&path==='/api/canvases/report')return replyJson(await reportCanvasRender(env,owner,await parseBody(req)));
  if(req.method==='POST'&&path==='/api/canvases/patch')return replyJson(await patchCanvas(env,owner,await parseBody(req)));
  if(req.method==='POST'&&path==='/api/canvases/delete')return replyJson(await deleteCanvas(env,owner,await parseBody(req)));
  if(req.method==='POST'&&path==='/api/canvases/folders')return replyJson(await createCanvasFolder(env,owner,await parseBody(req)),201);

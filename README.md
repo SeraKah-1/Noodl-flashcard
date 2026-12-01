@@ -1,3 +1,7 @@
+# Noodl Canvas v0.17 (development)
+
+[Engine refinement](docs/CANVAS_v0.17.md). Apply additive migrations before release. Not deployed.
+
 # Noodl Canvas v0.16 (development candidate)
 
 [Canvas documentation](docs/CANVAS_v0.16.md). Legacy Visual Maps data is preserved; apply migration 0012 to the existing database before deployment.
