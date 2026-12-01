@@ -80,7 +80,7 @@ test('real PNG in front: upload, inspect, check A/B, attach, review; missing sto
 
 test('MCP exposes explicit visual policy and diagnostics; no mandatory global image flag',async()=>{
  const status=TOOLS.find(t=>t.name==='get_card_media_status');assert(status);assert.deepEqual(status.inputSchema.required,['deckId','cardId']);
- const caps=await callTool('get_capabilities',fixture(),'alice',{});assert.equal(caps.version,'0.15.0');assert.equal(caps.visualCards.imagesOptional,true);
+ const caps=await callTool('get_capabilities',fixture(),'alice',{});assert.equal(caps.version,'0.18.0');assert.equal(caps.visualCards.imagesOptional,true);
  assert.equal(caps.visualCards.reviewBlockedWhenMissing,true);assert.equal(caps.visualCards.frontAndBack,true);
 });
 

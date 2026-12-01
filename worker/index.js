@@ -1,4 +1,4 @@
-import {listVisualMaps,getVisualMap,createVisualMap,patchVisualMap,deleteVisualMap,listVisualMapFolders,createVisualMapFolder,visualMapSnapshot} from './visualMaps.js';
+import {listCanvases,getCanvas,getCanvasFull,getCanvasBlock,createCanvas,patchCanvas,deleteCanvas,listCanvasFolders,createCanvasFolder,canvasSnapshot,inspectCanvas,reportCanvasRender,searchCanvasNotes} from './canvas.js';
 import {quizSnapshot,listQuizQuestions,getQuizQuestionOrder,appendQuizQuestions,resetQuizAttempt,deleteQuizAttempt,listQuizFolders,createQuizFolder,renameQuizFolder,moveQuizFolder,deleteQuizFolder,moveQuizSet,listQuizSets,getQuizSet,createQuizSet,updateQuizSet,startQuizAttempt,getQuizAttempt,answerQuizQuestion,saveQuizAnswers,submitQuizAttempt,listQuizAttempts,getQuizAttemptAnalysis} from './quizzes.js';
 import {mediaRequirementOf} from '../shared/mediaPolicy.js';
 import {createDeckShare,listDeckShares,revokeDeckShare,getSharedDeck,serveSharedImage} from './sharing.js';
@@ -299,7 +299,7 @@ async function importMediaUrl(env,owner,args){
 async function snapshot(env,owner){
  const decks=await listDecks(env.DB,owner);
  const all=await Promise.all(decks.map(d=>deckWithCards(env.DB,owner,d.id)));
- return {ownerId:owner,decks:all,folders:await listFolders(env.DB,owner),reviews:await reviewHistory(env.DB,owner),media:await listOwnerMedia(env,owner,{limit:1500}),visualBindings:await listVisualCandidates(env,owner),...await quizSnapshot(env,owner),...await visualMapSnapshot(env,owner)};
+ return {ownerId:owner,decks:all,folders:await listFolders(env.DB,owner),reviews:await reviewHistory(env.DB,owner),media:await listOwnerMedia(env,owner,{limit:1500}),visualBindings:await listVisualCandidates(env,owner),...await quizSnapshot(env,owner),...await canvasSnapshot(env,owner)};
 }
 const schema={type:'string'},str=(description)=>({...schema,description});
 const tool=(name,description,properties={},required=[],options={})=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint:!!options.readOnly,destructiveHint:!!options.destructive,idempotentHint:options.idempotent!==false},_meta:{ui:{visibility:options.appOnly?['app']:['model','app'],...(options.opens?{resourceUri:'ui://noodl-flashcards/workspace'}:{})},}});
@@ -325,6 +325,18 @@ const provenanceSchema={
  additionalProperties:true
 };
 export const TOOLS=[
+ tool('list_canvases','List owned canvases.',{query:schema,folderId:schema,offset:{type:'integer'},limit:{type:'integer'}},[],{readOnly:true}),
+ tool('get_canvas','Read paginated block metadata, coordinates, connections, revision. Read code with get_canvas_block.',{canvasId:schema,offset:{type:'integer'},limit:{type:'integer'}},['canvasId'],{readOnly:true}),
+ tool('inspect_canvas','Inspect bounds, overlaps and browser-reported Mermaid render status. not_rendered means no current browser report; not a server parser.',{canvasId:schema},['canvasId'],{readOnly:true}),
+ tool('app_report_canvas_render','Record source-hash-bound browser rendering diagnostics.',{canvasId:schema,blockId:schema,sourceHash:schema,status:{type:'string',enum:['ok','error']},width:{type:'number'},height:{type:'number'},error:schema},['canvasId','blockId','sourceHash','status'],{appOnly:true}),
+ tool('search_canvas_notes','Search all note layers including hidden text; returns snippets and matching level.',{canvasId:schema,query:schema,offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:100}},['canvasId','query'],{readOnly:true}),
+ tool('get_canvas_block','Read a block including source.',{canvasId:schema,blockId:schema},['canvasId','blockId'],{readOnly:true}),
+ tool('create_canvas','Create independent Mermaid, image, note and group blocks. One concept per diagram; overview first. Fields: id,type,title,code,text,source,imageAssetId,groupId,x,y,width,height,order,review,locked,placement. placement={mode:auto|absolute|right_of|below|inside_group,anchorId}. Mermaid 10.9.6, no init/frontmatter/click directives. Use real owned image IDs. Sticky note: type:note, display:sticky, kind:definition|mechanism|clinical|exception|compare|memory|general, collapsed:true, anchor:null or {blockId:existing Mermaid ID}, layers:[{level:1,text:Markdown,imageAssetIds:[]}, ... up to 3]. Keep layer 1 concise, layer 2 explanation, layer 3 detail. Use $...$ or $...$ for basic formulas. Add diagram before attached note; review defaults false. Up to 50 blocks per call.',{...op,title:schema,folderId:{type:['string','null']},blocks:{type:'array',maxItems:50,items:{type:'object',additionalProperties:true}},edges:{type:'array',items:{type:'object',additionalProperties:true}}},['operationId','title','blocks']),
+ tool('patch_canvas','Revision guarded atomic patch. Ops add_block with block, update_block with blockId and fields, move_block with blockId,x,y, remove_block with blockId, add_edge/remove_edge with edge {from,to,label}, auto_layout with optional blockIds, set_title, set_folder. Sticky fields display,kind,anchor,layers,collapsed can be updated; anchor:null detaches. Reuse operationId only for exact retry.',{...op,canvasId:schema,expectedRevision:{type:'integer',minimum:1},changes:{type:'array',minItems:1,maxItems:100,items:{type:'object',additionalProperties:true}}},['operationId','canvasId','expectedRevision','changes']),
+ tool('delete_canvas','Soft-delete one owned canvas only after explicit request.',{...op,canvasId:schema,expectedRevision:{type:'integer'}},['operationId','canvasId','expectedRevision'],{destructive:true}),
+ tool('list_canvas_folders','List Canvas folders.',{},[],{readOnly:true}),
+ tool('create_canvas_folder','Create Canvas folder.',{...op,name:schema,parentId:{type:['string','null']}},['operationId','name']),
+ tool('app_get_canvas','Read full canvas for the viewer.',{canvasId:schema},['canvasId'],{readOnly:true,appOnly:true}),
  tool('get_capabilities','List supported flashcard creation, timer, clues, storage, automated image checks and media limits.',{},[],{readOnly:true}),
  tool('list_decks','List private flashcard decks for the current ChatGPT account.',{},[],{readOnly:true}),
  tool('list_folders','List the current account’s nested folders (including empty folders); deck contents are unchanged.',{},[],{readOnly:true}),
@@ -396,28 +408,24 @@ export const TOOLS=[
  tool('app_reset_quiz_attempt','Reset one active Quiz session from the UI after user confirmation.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1}},['attemptId','expectedRevision'],{appOnly:true}),
  tool('app_submit_quiz_attempt','Lock quiz answers and calculate score server-side.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1}},['attemptId','expectedRevision'],{appOnly:true}),
  tool('app_quiz_snapshot','Refresh Quiz-only banks, folders, and attempt summaries.',{},[],{readOnly:true,appOnly:true}),
- tool('list_visual_maps','Find Visual Maps separately from flashcards and quiz banks.',{folderId:schema,query:schema,limit:{type:'integer',minimum:1,maximum:100},offset:{type:'integer',minimum:0}},[],{readOnly:true}),
- tool('get_visual_map','Read one owner Visual Map including stable node IDs, sources, optional image references and current revision.',{mapId:schema},['mapId'],{readOnly:true}),
- tool('create_visual_map','Create a mindmap, flowchart or comparison map from semantically connected nodes and edges. Each node can carry native Mermaid source in mermaid and a canvas center position {x,y} in SVG units. Omit position for auto layout. Images are OPTIONAL. Never invent references. Use a unique operationId, and real node IDs.',{...op,title:{type:'string',minLength:1,maxLength:160},layout:{type:'string',enum:['mindmap','flowchart','comparison']},folderId:{type:['string','null']},nodes:{type:'array',minItems:1,items:{type:'object',properties:{id:{type:'string'},position:{type:['object','null'],properties:{x:{type:'number'},y:{type:'number'}},required:['x','y'],additionalProperties:false},mermaid:{type:['string','null']},parentId:{type:['string','null']},label:{type:'string'},summary:{type:'string'},detail:{type:'string'},imageAssetId:{type:['string','null']},imageRequirement:{type:'string',enum:['none','optional','required_for_node']},source:{type:['object','null'],properties:{document:{type:'string'},page:{type:'integer',minimum:1}},required:['document'],additionalProperties:false},childMapId:{type:['string','null']}},required:['id','label'],additionalProperties:false}},edges:{type:'array',items:{type:'object',properties:{from:{type:'string'},to:{type:'string'},label:{type:'string'}},required:['from','to'],additionalProperties:false}}},['operationId','title','layout','nodes']),
- tool('patch_visual_map','Atomically apply targeted changes with the latest revision from get_visual_map. Supported op: add_node, update_node, remove_node, add_edge, remove_edge, set_layout, set_title, set_folder. Move via update_node fields.position={x,y}, clear with null. Edit native source via fields.mermaid. Reuse operationId only for exact retry.',{...op,mapId:schema,expectedRevision:{type:'integer',minimum:1},changes:{type:'array',minItems:1,items:{type:'object',properties:{op:{type:'string',enum:['add_node','update_node','remove_node','add_edge','remove_edge','set_layout','set_title','set_folder']},node:{type:'object',additionalProperties:true},nodeId:schema,fields:{type:'object',additionalProperties:true},cascade:{type:'boolean'},edge:{type:'object',additionalProperties:true},layout:{type:'string',enum:['mindmap','flowchart','comparison']},title:schema,folderId:{type:['string','null']}},required:['op'],additionalProperties:false}}},['operationId','mapId','expectedRevision','changes']),
- tool('delete_visual_map','Soft-delete only this owner Visual Map after explicit user request; existing flashcards, quizzes and shared images remain unchanged.',{...op,mapId:schema,expectedRevision:{type:'integer',minimum:1}},['operationId','mapId','expectedRevision'],{destructive:true}),
- tool('list_visual_map_folders','List Visual Map folders; never mixes them with Deck or Quiz folders.',{},[],{readOnly:true}),
- tool('create_visual_map_folder','Create a Visual Map-only folder, optionally under an existing Visual Map folder.',{...op,name:{type:'string',minLength:1,maxLength:72},parentId:{type:['string','null']}},['operationId','name']),
- tool('app_visual_map_snapshot','App-only view of the Visual Map library and folders.',{},[],{readOnly:true,appOnly:true}),
  tool('app_snapshot','Embedded UI reads private decks and review events.',{},[],{readOnly:true,appOnly:true}),
  tool('app_reject_media','Embedded UI rejects/quarantines a bad image; removes object storage bytes.',{mediaId:schema},['mediaId'],{appOnly:true,destructive:true})
 ];
 export async function callTool(name,env,owner,args={}){
  switch(name){
-  case 'get_capabilities':return {version:'0.15.0',procedureDecks:{ordered:true,cardLevelSource:true,untimed:true,unhintedSequenceRecall:true,separateQuizEngine:true},folders:{nested:true,maximumDepth:6,safeDelete:true,mcpTools:true},layeredCards:{fullScroll:true,explanationSections:true,readerPanel:true,legacyBackPreserved:true},deepCards:{backPages:true,maximumExtraPages:12,backSwipeNavigates:true,visualValidationPerPage:true},mcpContentEditing:{getCard:true,paginatedDeck:true,search:true,patch:true,revisionGuarded:true},quiz:{maxQuestionsPerBank:1000,appendQuestionsPerCall:50,rangeSessions:true,paginatedMcpQuestionReading:true,optionalClue:true,singleBestAnswer:true,questionsPerPage:[10,20,50],defaultQuestionsPerPage:20,separateFolders:true,serverGraded:true,immutableAttemptSnapshots:true,mcpErrorAnalysis:true},visualMaps:{enabled:true,layouts:['mindmap','flowchart','comparison'],imagesOptional:true,modes:['learn','quick_review'],coordinates:true,mermaidSourcePerNode:true},content:'flashcards plus batch quiz plus visual maps',aiProviderCalls:false,imageTypes:['image/png','image/jpeg','image/webp'],maxImageBytes:4_000_000,mediaApproval:'none_automated_integrity_and_two_model_reports',sharing:{liveReadOnlyLinks:true,revocable:true,expiryDaysMax:90,privateReviews:true},visualCards:{imagesOptional:true,frontAndBack:true,requiredForQuestionExplicit:true,reviewBlockedWhenMissing:true,zoomPan:true},mediaIngest:'direct_mcp_bytes_or_chunks',requiresHostTransferredFileId:false,manualApprovalRequired:false,chunkBytes:98304,preRevealSwipe:true,timerSeconds:20,clueSeconds:[5,10,15],decks:true};
-  case 'list_visual_maps':return await listVisualMaps(env,owner,args);
-  case 'get_visual_map':return await getVisualMap(env,owner,args);
-  case 'create_visual_map':return await createVisualMap(env,owner,args);
-  case 'patch_visual_map':return await patchVisualMap(env,owner,args);
-  case 'delete_visual_map':return await deleteVisualMap(env,owner,args);
-  case 'list_visual_map_folders':return await listVisualMapFolders(env,owner);
-  case 'create_visual_map_folder':return await createVisualMapFolder(env,owner,args);
-  case 'app_visual_map_snapshot':return await visualMapSnapshot(env,owner);
+  case 'list_canvases':return await listCanvases(env,owner,args);
+ case 'get_canvas':return await getCanvas(env,owner,args);
+ case 'inspect_canvas':return await inspectCanvas(env,owner,args);
+ case 'app_report_canvas_render':return await reportCanvasRender(env,owner,args);
+ case 'search_canvas_notes':return await searchCanvasNotes(env,owner,args);
+ case 'get_canvas_block':return await getCanvasBlock(env,owner,args);
+ case 'create_canvas':return await createCanvas(env,owner,args);
+ case 'patch_canvas':return await patchCanvas(env,owner,args);
+ case 'delete_canvas':return await deleteCanvas(env,owner,args);
+ case 'list_canvas_folders':return await listCanvasFolders(env,owner);
+ case 'create_canvas_folder':return await createCanvasFolder(env,owner,args);
+ case 'app_get_canvas':return await getCanvasFull(env,owner,args);
+ case 'get_capabilities':return {version:'0.18.0',procedureDecks:{ordered:true,cardLevelSource:true,untimed:true,unhintedSequenceRecall:true,separateQuizEngine:true},folders:{nested:true,maximumDepth:6,safeDelete:true,mcpTools:true},layeredCards:{fullScroll:true,explanationSections:true,readerPanel:true,legacyBackPreserved:true},deepCards:{backPages:true,maximumExtraPages:12,backSwipeNavigates:true,visualValidationPerPage:true},mcpContentEditing:{getCard:true,paginatedDeck:true,search:true,patch:true,revisionGuarded:true},quiz:{maxQuestionsPerBank:1000,appendQuestionsPerCall:50,rangeSessions:true,paginatedMcpQuestionReading:true,optionalClue:true,singleBestAnswer:true,questionsPerPage:[10,20,50],defaultQuestionsPerPage:20,separateFolders:true,serverGraded:true,immutableAttemptSnapshots:true,mcpErrorAnalysis:true},canvas:{enabled:true,renderer:'Mermaid 10.9.6',blockTypes:['mermaid','image','note','group'],coordinates:true,maxBlocks:2000,legacyMapsArchived:true,perBlockStorage:true,clientRenderDiagnostics:true,stickyNotes:{layers:3,anchor:'mermaid-block',categories:['definition','mechanism','clinical','exception','compare','memory','general'],disclosureModes:['overview','learn','deep'],search:true,localPreferences:true,math:'native MathML subset',ownedLayerImages:true}},content:'flashcards plus batch quiz plus canvas',aiProviderCalls:false,imageTypes:['image/png','image/jpeg','image/webp'],maxImageBytes:4_000_000,mediaApproval:'none_automated_integrity_and_two_model_reports',sharing:{liveReadOnlyLinks:true,revocable:true,expiryDaysMax:90,privateReviews:true},visualCards:{imagesOptional:true,frontAndBack:true,requiredForQuestionExplicit:true,reviewBlockedWhenMissing:true,zoomPan:true},mediaIngest:'direct_mcp_bytes_or_chunks',requiresHostTransferredFileId:false,manualApprovalRequired:false,chunkBytes:98304,preRevealSwipe:true,timerSeconds:20,clueSeconds:[5,10,15],decks:true};
   case 'list_decks':return {decks:await listDecks(env.DB,owner)};
   case 'list_quiz_sets':return {quizSets:await listQuizSets(env,owner)};
   case 'get_quiz_set':return await getQuizSet(env,owner,args);
@@ -529,7 +537,7 @@ export async function handleMcp(req,env){
  const id=rpc.id??null;let result;
  switch(rpc.method){
   case 'server/discover':result={supportedVersions:['2026-07-28'],capabilities:{tools:{},resources:{}}};break;
-  case 'initialize':result={protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'noodl-flashcards',version:'0.15.0'}};break;
+  case 'initialize':result={protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'noodl-flashcards',version:'0.18.0'}};break;
   case 'notifications/initialized':return new Response(null,{status:202});
   case 'ping':result={};break;
   case 'tools/list':result={tools:TOOLS};break;
@@ -558,13 +566,15 @@ export async function handleApi(req,env){
   const origin=req.headers.get('origin');if(origin&&origin!==url.origin)fail('Invalid origin',403);
  }
  if(req.method==='GET'&&path==='/api/snapshot')return replyJson(await snapshot(env,owner));
- if(req.method==='GET'&&path==='/api/visual-maps')return replyJson(await visualMapSnapshot(env,owner));
- if(req.method==='POST'&&path==='/api/visual-maps')return replyJson(await createVisualMap(env,owner,await parseBody(req)),201);
- if(req.method==='POST'&&path==='/api/visual-maps/patch')return replyJson(await patchVisualMap(env,owner,await parseBody(req)));
- if(req.method==='POST'&&path==='/api/visual-maps/delete')return replyJson(await deleteVisualMap(env,owner,await parseBody(req)));
- if(req.method==='POST'&&path==='/api/visual-maps/folders')return replyJson(await createVisualMapFolder(env,owner,await parseBody(req)),201);
- const mapPath=path.match(/^\/api\/visual-maps\/([a-f0-9-]{36})$/i);
- if(req.method==='GET'&&mapPath)return replyJson(await getVisualMap(env,owner,{mapId:mapPath[1]}));
+ if(req.method==='GET'&&path==='/api/canvases/list')return replyJson(await listCanvases(env,owner,{offset:Number(url.searchParams.get('offset')||0),limit:Number(url.searchParams.get('limit')||100),query:url.searchParams.get('query')||''}));
+ if(req.method==='GET'&&path==='/api/canvases')return replyJson(await canvasSnapshot(env,owner));
+ if(req.method==='POST'&&path==='/api/canvases')return replyJson(await createCanvas(env,owner,await parseBody(req)),201);
+ if(req.method==='POST'&&path==='/api/canvases/report')return replyJson(await reportCanvasRender(env,owner,await parseBody(req)));
+ if(req.method==='POST'&&path==='/api/canvases/patch')return replyJson(await patchCanvas(env,owner,await parseBody(req)));
+ if(req.method==='POST'&&path==='/api/canvases/delete')return replyJson(await deleteCanvas(env,owner,await parseBody(req)));
+ if(req.method==='POST'&&path==='/api/canvases/folders')return replyJson(await createCanvasFolder(env,owner,await parseBody(req)),201);
+ const cp=path.match(/^\/api\/canvases\/([a-f0-9-]{36})$/i);
+ if(req.method==='GET'&&cp)return replyJson(await getCanvasFull(env,owner,{canvasId:cp[1]}));
  if(req.method==='GET'&&path==='/api/quizzes')return replyJson(await quizSnapshot(env,owner));
  if(req.method==='GET'&&path==='/api/quizzes/history')return replyJson({attempts:await listQuizAttempts(env,owner,{quizId:url.searchParams.get('quizId')||undefined,offset:Math.max(0,Number(url.searchParams.get('offset')||0)),limit:Math.min(200,Math.max(1,Number(url.searchParams.get('limit')||30)))})});
  if(req.method==='POST'&&path==='/api/quizzes/folders')return replyJson(await createQuizFolder(env,owner,await parseBody(req)),201);

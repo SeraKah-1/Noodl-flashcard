@@ -1,3 +1,15 @@
+# Noodl Canvas v0.18 (development)
+
+[Layered Canvas documentation](docs/CANVAS_v0.18.md). Sticky notes extend existing note data; no destructive migration. Not deployed.
+
+# Noodl Canvas v0.17 (development)
+
+[Engine refinement](docs/CANVAS_v0.17.md). Apply additive migrations before release. Not deployed.
+
+# Noodl Canvas v0.16 (development candidate)
+
+[Canvas documentation](docs/CANVAS_v0.16.md). Legacy Visual Maps data is preserved; apply migration 0012 to the existing database before deployment.
+
 # Noodl Flashcards
 
 Noodl Flashcards adalah aplikasi flashcard untuk menyimpan dan meninjau kartu yang dibuat bersama ChatGPT. Versi kode ini adalah **v0.15.0**. Aplikasi mendukung deck dan folder, review dengan timer dan riwayat, kartu teks, Deep Cards, serta gambar opsional di sisi depan dan belakang kartu. Menu Quiz punya bank soal, folder, dan riwayat percobaan sendiri.
