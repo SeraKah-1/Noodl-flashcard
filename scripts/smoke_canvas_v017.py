@@ -28,6 +28,10 @@ async def scenario(browser,width,height):
      target=next(b for b in doc['blocks'] if b['id']==op['blockId']);target.update(x=op['x'],y=op['y'])
     elif op['op']=='update_block': next(b for b in doc['blocks'] if b['id']==op['blockId']).update(op['fields'])
     elif op['op']=='add_block': doc['blocks'].append(op['block'])
+    elif op['op']=='set_structure':
+     for item in op['items']: next(b for b in doc['blocks'] if b['id']==item['id']).update(item)
+    elif op['op']=='set_positions':
+     for item in op['positions']: next(b for b in doc['blocks'] if b['id']==item['id']).update(item)
    data={'revision':doc['revision']}
   else: data={}
   await route.fulfill(status=200,content_type='application/json',body=json.dumps(data))
@@ -36,13 +40,20 @@ async def scenario(browser,width,height):
  await page.locator('.dock [data-nav="visual-maps"]').click()
  await page.get_by_role('button',name='Canvas smoke',exact=False).click()
  await page.locator('.cv-root').wait_for()
+ assert await page.locator('.cv-root').get_attribute('data-mode')=='learn'
+ assert await page.locator('.cv-viewport').evaluate('(el)=>el.getBoundingClientRect().height >= innerHeight * .95')
+ assert not await page.locator('.cv-top').evaluate('(el)=>el.getBoundingClientRect().height > 65')
+ await page.locator('[data-cv="outline"]').first.click()
  await page.locator('.cv-jump').select_option('m')
+ await page.locator('[data-cv="outline"]').first.click()
  await page.locator('.cv-block[data-id="m"] img').wait_for(timeout=35000)
  assert await page.locator('.cv-block[data-id="m"] img').evaluate('(e)=>e.complete && e.naturalWidth>0')
  await page.locator('[data-cv="review"]').click()
  assert await page.locator('.cv-dialog textarea').count()==0
  assert await page.get_by_role('button',name='Next →').is_disabled()
  await page.get_by_role('button',name='Tutup',exact=True).click()
+ await page.locator('[data-cv="mode"]').click()
+ await page.locator('.cv-block[data-id="m"] header strong').click()
  await page.locator('[data-edit="m"]').click()
  await page.locator('.cv-dialog textarea').fill('flowchart LR\nA[New] --> B[End]')
  await page.locator('.cv-dialog').get_by_text('Valid',exact=True).wait_for(timeout=35000)
@@ -56,9 +67,11 @@ async def scenario(browser,width,height):
  await page.locator('[data-cv="redo"]').click()
  await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
  assert doc['blocks'][0]['code'].startswith('flowchart LR')
+ await page.locator('[data-cv="menu"]').click()
  await page.locator('[data-cv="fullscreen"]').click()
  assert await page.locator('.cv-fullscreen').count()==1
  await page.locator('[data-cv="fullscreen"]').click()
+ await page.locator('[data-cv="menu"]').click()
  await page.locator('[data-cv="minimap"]').click()
  assert await page.locator('.cv-minimap').is_visible()
  assert reports,'expected actual Mermaid render report'
@@ -87,17 +100,22 @@ async def scenario(browser,width,height):
  await page.locator('.cv-disclosure').select_option('deep')
  await sticky.locator('[data-level="3"]').wait_for()
  await sticky.get_by_role('button',name='Collapse sticky').click()
+ await page.locator('[data-cv="search"]').click()
  await page.locator('.cv-note-search').fill('mitochondrial')
  await page.locator('.cv-note-hit').click()
  assert await page.locator('.cv-dialog').get_by_text('Hidden mitochondrial detail',exact=True).is_visible()
  await page.get_by_role('button',name='Tutup',exact=True).click()
+ await page.locator('[data-cv="search"]').click()
+ await sticky.locator('header strong').click()
  await sticky.get_by_role('button',name='Edit',exact=True).click()
  await page.locator('.cv-note-editor').get_by_label('Judul',exact=True).fill('Edited sticky')
  await page.locator('.cv-note-editor').get_by_role('button',name='Simpan sticky').click()
  await page.locator('.cv-dialog').wait_for(state='hidden')
  await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
  assert doc['blocks'][-1]['title']=='Edited sticky'
+ await page.locator('[data-cv="search"]').click()
  await page.locator('.cv-note-search').fill('')
+ await page.locator('[data-cv="search"]').click()
  await page.locator('.cv-disclosure').select_option('learn')
  await sticky.locator('[data-level="1"]').wait_for()
  await page.reload()
@@ -105,9 +123,44 @@ async def scenario(browser,width,height):
  await page.get_by_role('button',name='Canvas smoke',exact=False).click()
  await page.locator('.cv-disclosure').wait_for()
  await page.wait_for_function("document.querySelector('.cv-disclosure')?.value==='learn'")
+ await page.locator('[data-cv="outline"]').first.click()
  await page.locator('.cv-jump').select_option(doc['blocks'][-1]['id'])
+ await page.locator('[data-cv="outline"]').first.click()
  await page.locator('.cv-sticky .cv-layer-image img').wait_for()
  assert await page.locator('.cv-sticky .cv-layer-image img').evaluate('(e)=>e.complete && e.naturalWidth>0')
+ await page.locator('[data-cv="mode"]').click()
+ page.once('dialog',lambda d:d.accept('Cardiovascular section'))
+ await page.locator('[data-cv="add-section"]').click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][-1]['section'] is True
+ section_id=doc['blocks'][-1]['id']
+ result=await page.evaluate("""async ()=>{const {elkSectionLayout}=await import('/elkLayout.js');const base={type:'mermaid',x:0,y:0,width:200,height:120,order:0,locked:false};const blocks=[{...base,id:'section',type:'group',section:true,width:1000,height:800},{...base,id:'c',sectionId:'section'},{...base,id:'a',sectionId:'section'},{...base,id:'b',sectionId:'section'}];const laid=await elkSectionLayout(blocks,'section',[{from:'c',to:'a'},{from:'a',to:'b'}]);return Object.fromEntries(laid.map(n=>[n.id,n.y]));}""")
+ assert result['c']<result['a']<result['b'],result
+ await page.locator('[data-cv="outline"]').first.click()
+ assert await page.locator('.cv-outline-tree').get_by_text('Cardiovascular section',exact=True).is_visible()
+ await page.locator('.cv-outline-tree').get_by_text('Overview',exact=True).click()
+ if await page.locator('.cv-outline').is_visible(): await page.locator('[data-cv="outline"]').first.click()
+ await page.locator('[data-cv="arrange"]').click()
+ await page.locator('[data-cv="move-section"]').click()
+ await page.locator('.cv-dialog select').select_option(section_id)
+ await page.get_by_role('button',name='Pindahkan',exact=True).click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][0]['sectionId']==section_id
+ assert next(b for b in doc['blocks'] if b.get('display')=='sticky')['sectionId']==section_id
+ await page.locator('[data-cv="undo"]').click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][0]['sectionId'] is None
+ await page.locator('[data-cv="redo"]').click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][0]['sectionId']==section_id
+ await page.locator('[data-cv="outline"]').first.click()
+ await page.locator('.cv-outline-tree').get_by_text('Cardiovascular section',exact=True).click()
+ if await page.locator('.cv-outline').is_visible(): await page.locator('[data-cv="outline"]').first.click()
+ await page.locator('[data-cv="arrange"]').click()
+ await page.locator('[data-cv="layout"]').click()
+ await page.get_by_label('Layout preset').select_option('elk')
+ await page.get_by_role('button',name='Apply layout').click()
+ await page.locator('.cv-dialog').wait_for(state='hidden')
  assert not errors,errors
  await ctx.close();print('PASS real Canvas browser',width,height)
 async def main():

@@ -1,3 +1,7 @@
+# Noodl Canvas v0.19 (development)
+
+[Spatial Learning Workspace](docs/CANVAS_v0.19.md). No new database migration; not deployed.
+
 # Noodl Canvas v0.18 (development)
 
 [Layered Canvas documentation](docs/CANVAS_v0.18.md). Sticky notes extend existing note data; no destructive migration. Not deployed.
@@ -182,7 +186,7 @@ The implementation is **dependency-free browser JavaScript and a Cloudflare Work
 - **Images cannot be referenced by cloud flashcards while `pending`**. Human approval requires an actually decoded preview and a one-time owner-bound server challenge. The review record includes image SHA-256 and source provenance.
 - Local helper for actual **PDF/PPTX slide-to-PNG crops** with a provenance manifest. It renders the *composed slide*, including labels/arrows, not merely embedded image files.
 
-## Run immediately (no npm install needed)
+## Local preview (v0.19 requires npm install first)
 
 Requires Node.js 22 or newer.
 

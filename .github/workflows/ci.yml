@@ -10,9 +10,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm run check
       - run: npm test
       - run: npm run build
       - run: python -m pip install playwright==1.51.0
       - run: python -m playwright install --with-deps chromium
       - run: python scripts/smoke_canvas_v017.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noodl-v019-sites-build
+          path: dist/
+          include-hidden-files: true
+          if-no-files-found: error
