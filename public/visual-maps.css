@@ -25,3 +25,10 @@
 @media(max-width:520px){.vm-library-grid{grid-template-columns:1fr}.vm-canvas-scroll{padding:16px;max-height:440px}.vm-toolbar{gap:8px}.vm-node-label{font-size:12px}.vm-tree-children{margin-left:12px;padding-left:12px}.vm-tree-children>.vm-tree-group:before{left:-12px;width:11px}.vm-comparison{grid-template-columns:1fr}}
 
 .vm-flow-links{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0 14px 8px;padding:9px 12px;border-left:2px solid #baa7e2;color:#6b5b8b;font-size:11px}.vm-flow-links span{background:#f5efff;border-radius:8px;padding:8px;line-height:1.4}.vm-flow-links strong{color:#5543ae}
+
+.vm-canvas-scroll:has(.vm-plane){position:relative;height:clamp(340px,72vh,900px);overflow:hidden;touch-action:none;cursor:grab;background-color:#faf9ff;background-image:radial-gradient(#d4cfe0 1px,transparent 1px);background-size:18px 18px}
+.vm-plane{position:absolute;left:0;top:0;transform-origin:0 0}
+.vm-camera{position:absolute;bottom:12px;left:12px;display:flex;gap:5px}
+.vm-camera button{background:white;color:#382b51;padding:8px 12px;border:1px solid #ccc;border-radius:8px}
+.vm-plane .node{cursor:pointer}.vm-plane .vm-picked rect{stroke:#56389c!important;stroke-width:3px!important}
+.vm-reader:has(.vm-plane) .vm-zoom{display:none}

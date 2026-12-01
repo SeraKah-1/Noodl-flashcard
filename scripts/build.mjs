@@ -36,6 +36,7 @@ const migrations = [
   {tag: '0007_deck_shares', when: 1795219200006},
   {tag: '0008_batch_quiz', when: 1795219200007},
   {tag: '0009_visual_maps', when: 1795219200008},
+  {tag: '0010_quiz_items', when: 1795219200009},
 ];
 for (const {tag} of migrations) {
   const sql = await readFile(`migrations/${tag}.sql`, 'utf8');

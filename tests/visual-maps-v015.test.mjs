@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {callTool,TOOLS} from '../worker/index.js';
 import {visualMapLibrary,visualMapReader} from '../public/visualMapsView.js';
-const M=['0001.sql','0002_visual_validation.sql','0003_chunked_media_upload.sql','0004_folders.sql','0005_deep_cards.sql','0006_retire_media_approval.sql','0007_deck_shares.sql','0008_batch_quiz.sql','0009_visual_maps.sql'];
+const M=['0001.sql','0002_visual_validation.sql','0003_chunked_media_upload.sql','0004_folders.sql','0005_deep_cards.sql','0006_retire_media_approval.sql','0007_deck_shares.sql','0008_batch_quiz.sql','0009_visual_maps.sql','0010_quiz_items.sql'];
 function fixture(){const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');for(const name of M)sqlite.exec(readFileSync('migrations/'+name,'utf8'));
  const DB={prepare(sql){return {bind(...args){return {sql,args,first:async()=>sqlite.prepare(sql).get(...args),all:async()=>({results:sqlite.prepare(sql).all(...args)}),run:async()=>({meta:{changes:sqlite.prepare(sql).run(...args).changes}})}}}},async batch(st){sqlite.exec('BEGIN');try{const results=st.map(p=>({meta:{changes:sqlite.prepare(p.sql).run(...p.args).changes}}));sqlite.exec('COMMIT');return results;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};return {DB,sqlite};}
 const nodes=()=>[{id:'root',label:'Topic',summary:'Overview'},{id:'cause',label:'Cause',parentId:'root',summary:'Mechanism'},{id:'sign',label:'Sign',parentId:'root',summary:'Symptoms'}];

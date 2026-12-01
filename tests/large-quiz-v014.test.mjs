@@ -7,7 +7,7 @@ import {callTool,TOOLS} from '../worker/index.js';
 function fixture(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON');
- for(const name of ['0001.sql','0002_visual_validation.sql','0003_chunked_media_upload.sql','0004_folders.sql','0005_deep_cards.sql','0006_retire_media_approval.sql','0007_deck_shares.sql','0008_batch_quiz.sql','0009_visual_maps.sql'])sqlite.exec(readFileSync('migrations/'+name,'utf8'));
+ for(const name of ['0001.sql','0002_visual_validation.sql','0003_chunked_media_upload.sql','0004_folders.sql','0005_deep_cards.sql','0006_retire_media_approval.sql','0007_deck_shares.sql','0008_batch_quiz.sql','0009_visual_maps.sql','0010_quiz_items.sql'])sqlite.exec(readFileSync('migrations/'+name,'utf8'));
  const DB={prepare(sql){return {bind(...args){return {sql,args,first:async()=>sqlite.prepare(sql).get(...args),all:async()=>({results:sqlite.prepare(sql).all(...args)}),run:async()=>({meta:{changes:sqlite.prepare(sql).run(...args).changes}})}}}},async batch(queries){sqlite.exec('BEGIN');try{const data=queries.map(q=>({meta:{changes:sqlite.prepare(q.sql).run(...q.args).changes}}));sqlite.exec('COMMIT');return data;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
  return {DB,sqlite};
 }
@@ -81,21 +81,53 @@ test('bulk reorder does not change old snapshot or lose questions',async()=>{
  assert.equal((await callTool('app_get_quiz_attempt',env,'alice',{attemptId:a.attemptId})).questions[0].id,ord[0].id);
 });
 
-test('long explanations never create an un-submittable 1000-question exam',async()=>{
- const env=fixture();const first=await callTool('create_quiz_set',env,'alice',{title:'Wordy explanations',questions:[{...q(0),explanation:'x'.repeat(7000)}]});
- let rev=first.revision;
- for(let n=1;n<260;n+=50){const res=await callTool('append_quiz_questions',env,'alice',{quizId:first.quizId,expectedRevision:rev,operationId:`long-${n}`,questions:Array.from({length:Math.min(50,260-n)},(_,i)=>({...q(n+i),explanation:'x'.repeat(7000)}))});rev=res.revision;}
- await assert.rejects(callTool('app_start_quiz_attempt',env,'alice',{quizId:first.quizId,shuffleQuestions:false}),/too large for one attempt/i);
- const bounded=await callTool('app_start_quiz_attempt',env,'alice',{quizId:first.quizId,questionLimit:100,shuffleQuestions:false});
- assert.equal(bounded.questions.length,100);
+for(const size of [400,1000])test('all answers survive reconnect and double submit at '+size,async()=>{
+ const env=fixture();
+ const questions=Array.from({length:size},(_,i)=>({...q(i),explanation:'Pembahasan. '.repeat(400)}));
+ const bank=await callTool('create_quiz_set',env,'alice',{title:'Long bank',questions:questions.slice(0,100)});
+ let revision=1;
+ for(let i=100;i<size;i+=50){
+  const appended=await callTool('append_quiz_questions',env,'alice',{quizId:bank.quizId,expectedRevision:revision,operationId:'append-'+i,questions:questions.slice(i,i+50)});
+  revision=appended.revision;
+ }
+ const attempt=await callTool('app_start_quiz_attempt',env,'alice',{quizId:bank.quizId});
+ const attemptId=attempt.attemptId;
+ revision=1;
+ for(let i=0;i<size;i+=20){
+  const args={attemptId,expectedRevision:revision,operationId:'batch-'+i,changes:attempt.questions.slice(i,i+20).map(q=>({questionId:q.id,selectedOptionId:'B',flagged:false,confidence:2}))};
+  const saved=await callTool('app_save_quiz_answers',env,'alice',args);
+  assert.deepEqual(await callTool('app_save_quiz_answers',env,'alice',args),saved);
+  revision=saved.revision;
+ }
+ const restored=await callTool('app_get_quiz_attempt',env,'alice',{attemptId});
+ assert.equal(Object.keys(restored.answers).length,size);
+ assert.equal(restored.answers[attempt.questions.at(-1).id].selectedOptionId,'B');
+ const args={attemptId,expectedRevision:revision};
+ const result=await callTool('app_submit_quiz_attempt',env,'alice',args);
+ assert.equal(result.summary.score,size);
+ assert.deepEqual((await callTool('app_submit_quiz_attempt',env,'alice',args)).summary,result.summary);
+ const page=await callTool('get_quiz_attempt_analysis',env,'alice',{attemptId,offset:size-20,limit:20});
+ assert.equal(page.items.length,20);
+ assert.equal(page.items[19].explanation,questions[size-1].explanation.trim());
 });
 
-test('aggregate D1 row limit is checked, even when each JSON column fits separately',async()=>{
- const env=fixture();const created=await callTool('create_quiz_set',env,'alice',{title:'Combined D1 row guard',questions:Array.from({length:100},(_,i)=>({...q(i),explanation:'e'.repeat(3100)}))});
- let revision=created.revision;
- for(let start=100;start<300;start+=50){const result=await callTool('append_quiz_questions',env,'alice',{quizId:created.quizId,operationId:`combined-${start}`,expectedRevision:revision,questions:Array.from({length:50},(_,i)=>({...q(start+i),explanation:'e'.repeat(3100)}))});revision=result.revision;}
- await assert.rejects(callTool('app_start_quiz_attempt',env,'alice',{quizId:created.quizId}),/too large for one attempt/i);
- assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS n FROM quiz_attempts').get().n,0);
- const small=await callTool('app_start_quiz_attempt',env,'alice',{quizId:created.quizId,questionLimit:100});
- assert.equal(small.questions.length,100);
+test('legacy answers migrate and disjoint changes from two tabs can merge',async()=>{
+ const env=fixture(),call=(name,args)=>callTool(name,env,'alice',args);
+ const bank=await call('create_quiz_set',{title:'Legacy',questions:[q(1),q(2)]});
+ const a=await call('app_start_quiz_attempt',{quizId:bank.quizId});
+ const [x,y]=a.questions;
+ const contents=a.questions.map(item=>({...item,correctOptionId:'B',explanation:'Detail'}));
+ const answers={[x.id]:{selectedOptionId:'A',flagged:true,answeredAt:'2026-01-01T00:00:00Z'}};
+ env.sqlite.prepare('DELETE FROM quiz_attempt_items WHERE attempt_id=?').run(a.attemptId);
+ env.sqlite.prepare('UPDATE quiz_attempts SET snapshot_json=?,answers_json=?,item_count=NULL WHERE id=?').run(JSON.stringify(contents),JSON.stringify(answers),a.attemptId);
+ const read=()=>call('app_get_quiz_attempt',{attemptId:a.attemptId});
+ assert.deepEqual((await read()).answers,answers);
+ const write=(qid,op)=>call('app_save_quiz_answers',{attemptId:a.attemptId,expectedRevision:1,operationId:op,changes:[{questionId:qid,selectedOptionId:'B'}]});
+ await write(x.id,'first');
+ await write(y.id,'second');
+ await assert.rejects(write(x.id,'older'),/revision changed/i);
+ const saved=await read();assert.equal(saved.answers[x.id].flagged,true);assert.equal(saved.answers[y.id].selectedOptionId,'B');
+ await call('app_reset_quiz_attempt',{attemptId:a.attemptId,expectedRevision:saved.revision});
+ await assert.rejects(write(y.id,'after-reset'),/revision changed/i);
+ assert.deepEqual((await read()).answers,{});
 });

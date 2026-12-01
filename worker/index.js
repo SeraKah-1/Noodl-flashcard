@@ -1,5 +1,5 @@
 import {listVisualMaps,getVisualMap,createVisualMap,patchVisualMap,deleteVisualMap,listVisualMapFolders,createVisualMapFolder,visualMapSnapshot} from './visualMaps.js';
-import {quizSnapshot,listQuizQuestions,getQuizQuestionOrder,appendQuizQuestions,resetQuizAttempt,deleteQuizAttempt,listQuizFolders,createQuizFolder,renameQuizFolder,moveQuizFolder,deleteQuizFolder,moveQuizSet,listQuizSets,getQuizSet,createQuizSet,updateQuizSet,startQuizAttempt,getQuizAttempt,answerQuizQuestion,submitQuizAttempt,listQuizAttempts,getQuizAttemptAnalysis} from './quizzes.js';
+import {quizSnapshot,listQuizQuestions,getQuizQuestionOrder,appendQuizQuestions,resetQuizAttempt,deleteQuizAttempt,listQuizFolders,createQuizFolder,renameQuizFolder,moveQuizFolder,deleteQuizFolder,moveQuizSet,listQuizSets,getQuizSet,createQuizSet,updateQuizSet,startQuizAttempt,getQuizAttempt,answerQuizQuestion,saveQuizAnswers,submitQuizAttempt,listQuizAttempts,getQuizAttemptAnalysis} from './quizzes.js';
 import {mediaRequirementOf} from '../shared/mediaPolicy.js';
 import {createDeckShare,listDeckShares,revokeDeckShare,getSharedDeck,serveSharedImage} from './sharing.js';
 import {validateCard,validateDeckInput,validateReview,validateProvenance,validateVisualReview} from './validation.js';
@@ -386,9 +386,10 @@ export const TOOLS=[
  tool('move_quiz_to_folder','Move a quiz bank to a Quiz-only folder.',{quizId:schema,expectedRevision:{type:'integer',minimum:1},folderId:{type:['string','null']}},['quizId','expectedRevision']),
  tool('list_quiz_attempts','Read owner quiz execution history, scores and unfinished sessions. Does not expose other accounts.',{quizId:schema,limit:{type:'integer',minimum:1,maximum:200},offset:{type:'integer',minimum:0}},[],{readOnly:true}),
  tool('get_quiz_attempt_analysis','Analyze a submitted Quiz attempt. Paginated 50 items by default to support large quizzes; continue with offset while hasMore. Filter mistakes with onlyMistakes. Keys and explanations use the immutable attempt snapshot.',{attemptId:schema,onlyMistakes:{type:'boolean'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:1000}},['attemptId'],{readOnly:true}),
- tool('app_get_quiz_attempt_analysis','Embedded UI only: read full submitted analysis for local pagination of large exams.',{attemptId:schema},['attemptId'],{readOnly:true,appOnly:true}),
+ tool('app_get_quiz_attempt_analysis','Embedded UI only: read submitted analysis by page.',{attemptId:schema,offset:{type:'integer'},limit:{type:'integer'}},['attemptId'],{readOnly:true,appOnly:true}),
  tool('app_start_quiz_attempt','Start an exam; optional questionOffset/questionLimit selects a contiguous range from a bank of up to 1000, before shuffling. Answers hidden before submit.',{quizId:schema,operationId:schema,shuffleQuestions:{type:'boolean'},shuffleOptions:{type:'boolean'},questionOffset:{type:'integer',minimum:0,maximum:999},questionLimit:{type:'integer',minimum:1,maximum:1000}},['quizId','operationId'],{appOnly:true}),
  tool('app_get_quiz_attempt','Read one owner attempt; hides answer keys while in progress.',{attemptId:schema},['attemptId'],{readOnly:true,appOnly:true}),
+ tool('app_save_quiz_answers','Save a bounded batch of answer changes with a stable retry ID.',{attemptId:schema,expectedRevision:{type:'integer'},operationId:schema,changes:{type:'array',minItems:1,maxItems:20,items:{type:'object'}}},['attemptId','expectedRevision','operationId','changes'],{appOnly:true}),
  tool('app_answer_quiz_question','Save one answer/flag/confidence with optimistic revision; do not expose answer key.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1},questionId:schema,selectedOptionId:{type:['string','null']},flagged:{type:'boolean'},confidence:{type:['integer','null'],minimum:1,maximum:3}},['attemptId','expectedRevision','questionId'],{appOnly:true}),
  tool('reset_quiz_attempt','Clear answers, confidence and flags in one active Quiz session. Does not delete the questions or other attempts. Requires its latest revision.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1}},['attemptId','expectedRevision'],{destructive:true}),
  tool('delete_quiz_attempt','Permanently delete exactly one owner Quiz attempt and its score/analysis, preserving the quiz bank. Requires explicit intent and latest revision.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1}},['attemptId','expectedRevision'],{destructive:true}),
@@ -433,10 +434,11 @@ export async function callTool(name,env,owner,args={}){
   case 'move_quiz_to_folder':return await moveQuizSet(env,owner,args);
   case 'list_quiz_attempts':return {attempts:await listQuizAttempts(env,owner,args)};
   case 'get_quiz_attempt_analysis':return await getQuizAttemptAnalysis(env,owner,args);
-  case 'app_get_quiz_attempt_analysis':return await getQuizAttemptAnalysis(env,owner,{...args,limit:1000});
+  case 'app_get_quiz_attempt_analysis':return await getQuizAttemptAnalysis(env,owner,{...args,limit:args.limit??1000});
   case 'app_quiz_snapshot':return await quizSnapshot(env,owner);
   case 'app_start_quiz_attempt':return await startQuizAttempt(env,owner,args);
   case 'app_get_quiz_attempt':return await getQuizAttempt(env,owner,args);
+  case 'app_save_quiz_answers':return await saveQuizAnswers(env,owner,args);
   case 'app_answer_quiz_question':return await answerQuizQuestion(env,owner,args);
   case 'reset_quiz_attempt':
   case 'app_reset_quiz_attempt':return await resetQuizAttempt(env,owner,args);
@@ -571,11 +573,12 @@ export async function handleApi(req,env){
  if(req.method==='POST'&&path==='/api/quizzes/folders/delete')return replyJson(await deleteQuizFolder(env,owner,await parseBody(req)));
  if(req.method==='POST'&&path==='/api/quizzes/move')return replyJson(await moveQuizSet(env,owner,await parseBody(req)));
  if(req.method==='POST'&&path==='/api/quizzes/start')return replyJson(await startQuizAttempt(env,owner,await parseBody(req)),201);
+ if(req.method==='POST'&&path==='/api/quizzes/answers')return replyJson(await saveQuizAnswers(env,owner,await parseBody(req)));
  if(req.method==='POST'&&path==='/api/quizzes/answer')return replyJson(await answerQuizQuestion(env,owner,await parseBody(req)));
  if(req.method==='POST'&&path==='/api/quizzes/submit')return replyJson(await submitQuizAttempt(env,owner,await parseBody(req)));
  if(req.method==='POST'&&path==='/api/quizzes/reset')return replyJson(await resetQuizAttempt(env,owner,await parseBody(req)));
  const quizAttemptPath=path.match(/^\/api\/quizzes\/attempts\/([a-f0-9-]{36})(?:\/(analysis))?$/i);
- if(req.method==='GET'&&quizAttemptPath)return replyJson(quizAttemptPath[2]?await getQuizAttemptAnalysis(env,owner,{attemptId:quizAttemptPath[1],limit:1000}):await getQuizAttempt(env,owner,{attemptId:quizAttemptPath[1]}));
+ if(req.method==='GET'&&quizAttemptPath)return replyJson(quizAttemptPath[2]?await getQuizAttemptAnalysis(env,owner,{attemptId:quizAttemptPath[1],offset:Number(url.searchParams.get('offset')||0),limit:Number(url.searchParams.get('limit')||1000)}):await getQuizAttempt(env,owner,{attemptId:quizAttemptPath[1]}));
  if(req.method==='GET'&&path==='/api/shares')return replyJson(await listDeckShares(env,owner));
  if(req.method==='POST'&&path==='/api/shares')return replyJson(await createDeckShare(env,owner,await parseBody(req)),201);
  if(req.method==='POST'&&path==='/api/shares/revoke')return replyJson(await revokeDeckShare(env,owner,await parseBody(req)));

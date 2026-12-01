@@ -297,3 +297,9 @@ Test UI: `python scripts/smoke_visual_ui.py` uses a **mocked ChatGPT host** to v
 ## Daftar tilik OSCE, tanpa aplikasi kedua
 
 Buat deck dengan `procedureStep` pada setiap kartu. Player otomatis mengenali tilik, mempertahankan urutan, menyediakan **Pelajari teknik** dan **Ingat urutan** di kartu yang sama, dan menonaktifkan timer/clue selama latihan prosedur. Foto alat/tindakan hanya dapat dipakai setelah pemeriksaan gambar dan persetujuan. Baca `docs/OSCE_TILIK_IMPORT.md` dan contoh **bukan panduan medis** di `examples/OSCE_TILIK_DEMO_NOT_OFFICIAL.json`. Versi ini **tidak perlu migrasi database baru**; plugin produksi tetap perlu upgrade agar opsi tilik tersedia.
+
+### Visual Maps dan Batch Quiz
+
+Visual Maps memakai Mermaid yang disertakan dalam aplikasi. Agent tetap membuat konsep dan relasi melalui `create_visual_map` dan `patch_visual_map`. Viewer mengubah data tersebut menjadi diagram SVG. Geser ruang kosong untuk menjelajah ke segala arah, pilih konsep untuk membaca detail, dan tekan **Pas peta** untuk kembali melihat seluruh diagram. Implementasi viewer ada di `public/mermaidViewer.js`.
+
+Untuk integrasi Batch Quiz, `app_save_quiz_answers` menerima 1–20 perubahan dengan `attemptId`, `expectedRevision`, dan `operationId`. Saat respons terputus, kirim ulang operasi dengan ID dan isi yang sama. Gunakan revisi dari respons untuk simpan berikutnya. Ambil pembahasan secara bertahap lewat `get_quiz_attempt_analysis` dengan `offset` dan `limit`. Migrasi penyimpanan per soal ada di `migrations/0010_quiz_items.sql`.
