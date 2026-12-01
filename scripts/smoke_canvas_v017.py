@@ -4,6 +4,8 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 ROOT=Path(__file__).resolve().parent.parent
 ID='00000000-0000-4000-8000-000000000001'
+IMAGE='00000000-0000-4000-8000-000000000009'
+PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='
 # explicit dictionaries avoid duplicate default keys
 def fixture():
  base=dict(x=0,y=0,width=640,height=420,order=0,review=True,locked=False,code='',text='',source='',imageAssetId=None,groupId=None)
@@ -16,7 +18,7 @@ async def scenario(browser,width,height):
  sent=[];reports=[]
  async def api(route):
   p=route.request.url.split('/api/',1)[-1]
-  if p=='snapshot': data=dict(ownerId='smoke-'+str(width),decks=[],folders=[],reviews=[],media=[],visualBindings=[],quizSets=[],quizFolders=[],quizAttempts=[],canvases=[dict(id=ID,title=doc['title'],revision=doc['revision'],blockCount=2,folderId=None)],canvasFolders=[])
+  if p=='snapshot': data=dict(ownerId='smoke-'+str(width),decks=[],folders=[],reviews=[],media=[dict(id=IMAGE,status='approved',name='Example image',mime='image/png',dataUrl='data:image/png;base64,'+PNG)],visualBindings=[],quizSets=[],quizFolders=[],quizAttempts=[],canvases=[dict(id=ID,title=doc['title'],revision=doc['revision'],blockCount=2,folderId=None)],canvasFolders=[])
   elif p=='canvases/'+ID: data=doc
   elif p=='canvases/report': reports.append(route.request.post_data_json);data={'recorded':True}
   elif p=='canvases/patch':
@@ -65,24 +67,8 @@ async def scenario(browser,width,height):
  await editor.get_by_label('Judul',exact=True).fill('ATP sticky')
  await editor.get_by_label('Kategori',exact=True).select_option('mechanism')
  await editor.get_by_label('Tempel ke diagram').select_option('m')
- await editor.get_by_label('1 · Ringkas',exact=True).fill('**ATP** $E=mc^2
- assert not errors,errors
- await ctx.close();print('PASS real Canvas browser',width,height)
-async def main():
- proc=subprocess.Popen(['node','scripts/dev.mjs'],cwd=ROOT,env={**os.environ,'PORT':'3097'})
- try:
-  for _ in range(100):
-   try:
-    with urllib.request.urlopen('http://127.0.0.1:3097/',timeout=1): break
-   except OSError: await asyncio.sleep(.1)
-  else: raise RuntimeError('dev server did not start')
-  async with async_playwright() as p:
-   browser=await p.chromium.launch(headless=True,args=['--no-sandbox'])
-   for width,height in [(1366,900),(390,844),(320,568)]: await scenario(browser,width,height)
-   await browser.close()
- finally:proc.terminate();proc.wait(timeout=10)
-if __name__=='__main__': asyncio.run(main())
-)
+ await editor.get_by_label('1 · Ringkas',exact=True).fill('**ATP** $E=mc^2$')
+ await editor.get_by_label('Gambar layer 1 (maks. 4, media tersimpan)',exact=True).select_option(IMAGE)
  await editor.get_by_label('2 · Pahami',exact=True).fill('Mechanism details')
  await editor.get_by_label('3 · Detail',exact=True).fill('Hidden mitochondrial detail')
  await editor.get_by_role('button',name='Simpan sticky').click()
@@ -93,7 +79,11 @@ if __name__=='__main__': asyncio.run(main())
  assert await sticky.get_attribute('data-depth')=='0'
  await sticky.get_by_role('button',name='Expand sticky').click()
  await sticky.locator('math').wait_for()
- assert await sticky.locator('strong').get_by_text('ATP',exact=True).count()>=1
+ assert await sticky.locator('.cv-markdown strong').inner_text()=='ATP'
+ await sticky.locator('.cv-layer-image img').wait_for()
+ assert await sticky.locator('.cv-layer-image img').evaluate('(e)=>e.complete && e.naturalWidth>0')
+ assert doc['blocks'][-1]['anchor']['blockId']=='m'
+ assert doc['blocks'][-1]['x']>=doc['blocks'][0]['x']+doc['blocks'][0]['width']
  await page.locator('.cv-disclosure').select_option('deep')
  await sticky.locator('[data-level="3"]').wait_for()
  await sticky.get_by_role('button',name='Collapse sticky').click()
@@ -115,6 +105,9 @@ if __name__=='__main__': asyncio.run(main())
  await page.get_by_role('button',name='Canvas smoke',exact=False).click()
  await page.locator('.cv-disclosure').wait_for()
  await page.wait_for_function("document.querySelector('.cv-disclosure')?.value==='learn'")
+ await page.locator('.cv-jump').select_option(doc['blocks'][-1]['id'])
+ await page.locator('.cv-sticky .cv-layer-image img').wait_for()
+ assert await page.locator('.cv-sticky .cv-layer-image img').evaluate('(e)=>e.complete && e.naturalWidth>0')
  assert not errors,errors
  await ctx.close();print('PASS real Canvas browser',width,height)
 async def main():
