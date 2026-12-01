@@ -1,5 +1,5 @@
 """Browser smoke test: actual app + local Mermaid, controlled owner API."""
-import asyncio, json, subprocess, os
+import asyncio, json, subprocess, os, urllib.request
 from pathlib import Path
 from playwright.async_api import async_playwright
 ROOT=Path(__file__).resolve().parent.parent
@@ -58,6 +58,11 @@ async def scenario(browser,width,height):
 async def main():
  proc=subprocess.Popen(['node','scripts/dev.mjs'],cwd=ROOT,env={**os.environ,'PORT':'3097'})
  try:
+  for _ in range(100):
+   try:
+    with urllib.request.urlopen('http://127.0.0.1:3097/',timeout=1): break
+   except OSError: await asyncio.sleep(.1)
+  else: raise RuntimeError('dev server did not start')
   async with async_playwright() as p:
    browser=await p.chromium.launch(headless=True,args=['--no-sandbox'])
    for width,height in [(1366,900),(390,844),(320,568)]: await scenario(browser,width,height)
