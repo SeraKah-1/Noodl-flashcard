@@ -1,3 +1,7 @@
+# Noodl Canvas v0.18 (development)
+
+[Layered Canvas documentation](docs/CANVAS_v0.18.md). Sticky notes extend existing note data; no destructive migration. Not deployed.
+
 # Noodl Canvas v0.17 (development)
 
 [Engine refinement](docs/CANVAS_v0.17.md). Apply additive migrations before release. Not deployed.

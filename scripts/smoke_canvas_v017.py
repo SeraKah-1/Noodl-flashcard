@@ -25,6 +25,7 @@ async def scenario(browser,width,height):
     if op['op']=='move_block':
      target=next(b for b in doc['blocks'] if b['id']==op['blockId']);target.update(x=op['x'],y=op['y'])
     elif op['op']=='update_block': next(b for b in doc['blocks'] if b['id']==op['blockId']).update(op['fields'])
+    elif op['op']=='add_block': doc['blocks'].append(op['block'])
    data={'revision':doc['revision']}
   else: data={}
   await route.fulfill(status=200,content_type='application/json',body=json.dumps(data))
@@ -59,6 +60,61 @@ async def scenario(browser,width,height):
  await page.locator('[data-cv="minimap"]').click()
  assert await page.locator('.cv-minimap').is_visible()
  assert reports,'expected actual Mermaid render report'
+ await page.locator('[data-cv="add-note"]').click()
+ editor=page.locator('.cv-note-editor')
+ await editor.get_by_label('Judul',exact=True).fill('ATP sticky')
+ await editor.get_by_label('Kategori',exact=True).select_option('mechanism')
+ await editor.get_by_label('Tempel ke diagram').select_option('m')
+ await editor.get_by_label('1 · Ringkas',exact=True).fill('**ATP** $E=mc^2
+ assert not errors,errors
+ await ctx.close();print('PASS real Canvas browser',width,height)
+async def main():
+ proc=subprocess.Popen(['node','scripts/dev.mjs'],cwd=ROOT,env={**os.environ,'PORT':'3097'})
+ try:
+  for _ in range(100):
+   try:
+    with urllib.request.urlopen('http://127.0.0.1:3097/',timeout=1): break
+   except OSError: await asyncio.sleep(.1)
+  else: raise RuntimeError('dev server did not start')
+  async with async_playwright() as p:
+   browser=await p.chromium.launch(headless=True,args=['--no-sandbox'])
+   for width,height in [(1366,900),(390,844),(320,568)]: await scenario(browser,width,height)
+   await browser.close()
+ finally:proc.terminate();proc.wait(timeout=10)
+if __name__=='__main__': asyncio.run(main())
+)
+ await editor.get_by_label('2 · Pahami',exact=True).fill('Mechanism details')
+ await editor.get_by_label('3 · Detail',exact=True).fill('Hidden mitochondrial detail')
+ await editor.get_by_role('button',name='Simpan sticky').click()
+ await page.locator('.cv-dialog').wait_for(state='hidden')
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ sticky=page.locator('.cv-sticky').first
+ await sticky.wait_for()
+ assert await sticky.get_attribute('data-depth')=='0'
+ await sticky.get_by_role('button',name='Expand sticky').click()
+ await sticky.locator('math').wait_for()
+ assert await sticky.locator('strong').get_by_text('ATP',exact=True).count()>=1
+ await page.locator('.cv-disclosure').select_option('deep')
+ await sticky.locator('[data-level="3"]').wait_for()
+ await sticky.get_by_role('button',name='Collapse sticky').click()
+ await page.locator('.cv-note-search').fill('mitochondrial')
+ await page.locator('.cv-note-hit').click()
+ assert await page.locator('.cv-dialog').get_by_text('Hidden mitochondrial detail',exact=True).is_visible()
+ await page.get_by_role('button',name='Tutup',exact=True).click()
+ await sticky.get_by_role('button',name='Edit',exact=True).click()
+ await page.locator('.cv-note-editor').get_by_label('Judul',exact=True).fill('Edited sticky')
+ await page.locator('.cv-note-editor').get_by_role('button',name='Simpan sticky').click()
+ await page.locator('.cv-dialog').wait_for(state='hidden')
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][-1]['title']=='Edited sticky'
+ await page.locator('.cv-note-search').fill('')
+ await page.locator('.cv-disclosure').select_option('learn')
+ await sticky.locator('[data-level="1"]').wait_for()
+ await page.reload()
+ await page.locator('.dock [data-nav="visual-maps"]').click()
+ await page.get_by_role('button',name='Canvas smoke',exact=False).click()
+ await page.locator('.cv-disclosure').wait_for()
+ await page.wait_for_function("document.querySelector('.cv-disclosure')?.value==='learn'")
  assert not errors,errors
  await ctx.close();print('PASS real Canvas browser',width,height)
 async def main():
