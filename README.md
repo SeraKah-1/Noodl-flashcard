@@ -1,3 +1,7 @@
+# Noodl Canvas v0.19 (development)
+
+[Spatial Learning Workspace](docs/CANVAS_v0.19.md). No new database migration; not deployed.
+
 # Noodl Canvas v0.18 (development)
 
 [Layered Canvas documentation](docs/CANVAS_v0.18.md). Sticky notes extend existing note data; no destructive migration. Not deployed.
