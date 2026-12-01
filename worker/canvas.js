@@ -127,7 +127,7 @@ export function patched(before,changes){
  case 'add_edge':next.edges.push(edge(c.edge));break;
  case 'remove_edge':next.edges=next.edges.filter(v=>JSON.stringify(v)!==JSON.stringify(edge(c.edge)));break;
  case 'set_positions':try{next.blocks=setPositions(next.blocks,c.positions);}catch(e){fail(e.message);}break;
- case 'layout_section':try{next.blocks=sectionLayout(next.blocks,c.sectionId,c.layout);}catch(e){fail(e.message);}break;
+ case 'layout_section':try{next.blocks=sectionLayout(next.blocks,c.sectionId,c.layout).map(b=>b.id===c.sectionId?{...b,sectionLayout:c.layout??b.sectionLayout}:b);}catch(e){fail(e.message);}break;
  case 'auto_layout':{try{next.blocks=layoutBlocks(next.blocks,Array.isArray(c.blockIds)?c.blockIds:null);}catch(e){fail(e.message);}break;}
  case 'set_title':title=string(c.title,'title',160);break;
  case 'set_folder':folderId=nullableId(c.folderId);break;

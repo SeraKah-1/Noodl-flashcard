@@ -36,6 +36,9 @@ async def scenario(browser,width,height):
  await page.locator('.dock [data-nav="visual-maps"]').click()
  await page.get_by_role('button',name='Canvas smoke',exact=False).click()
  await page.locator('.cv-root').wait_for()
+ assert await page.locator('.cv-root').get_attribute('data-mode')=='learn'
+ assert await page.locator('.cv-viewport').evaluate('(el)=>el.getBoundingClientRect().height >= innerHeight * .95')
+ assert not await page.locator('.cv-top').evaluate('(el)=>el.getBoundingClientRect().height > 65')
  await page.locator('[data-cv="outline"]').first.click()
  await page.locator('.cv-jump').select_option('m')
  await page.locator('[data-cv="outline"]').first.click()
@@ -121,6 +124,13 @@ async def scenario(browser,width,height):
  await page.locator('[data-cv="outline"]').first.click()
  await page.locator('.cv-sticky .cv-layer-image img').wait_for()
  assert await page.locator('.cv-sticky .cv-layer-image img').evaluate('(e)=>e.complete && e.naturalWidth>0')
+ await page.locator('[data-cv="mode"]').click()
+ page.once('dialog',lambda d:d.accept('Cardiovascular section'))
+ await page.locator('[data-cv="add-section"]').click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][-1]['section'] is True
+ await page.locator('[data-cv="outline"]').first.click()
+ assert await page.locator('.cv-outline-tree').get_by_text('Cardiovascular section',exact=True).is_visible()
  assert not errors,errors
  await ctx.close();print('PASS real Canvas browser',width,height)
 async def main():
