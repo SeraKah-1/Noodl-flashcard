@@ -9,3 +9,5 @@ Limits: 2000 blocks, 4000 edges, 1.8 MB serialized canvas, 24k Mermaid character
 
 ## Release gate
 Run npm run check, npm test, npm run build. Run authenticated web and embedded browser smoke tests, D1 migration and concurrency tests, image fallback, mobile input, and existing deck/quiz regression tests. Current implementation is a development candidate, not a tested release.
+
+Added a minimap, block size and lock controls. Two-finger pinch is not yet implemented; buttons and wheel zoom are available.

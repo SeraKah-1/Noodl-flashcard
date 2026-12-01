@@ -48,10 +48,10 @@ async function verifyReferences(env,owner,id,doc){const ids=[...new Set(doc.bloc
 function incoming(raw,others){try{return node(place(node(raw),others,raw.placement??{mode:raw.x!==undefined&&raw.y!==undefined?'absolute':'auto'}));}catch(e){fail(e.message);}}
 function documentWrite(db,id,revision,content){
  const json=JSON.stringify(content);
- if(json.length<=48000)return {body:json,parts:[]};
+ if(json.length<=24000)return {body:json,parts:[]};
  const parts=[];
  for(let start=0;start<json.length;){
-  let end=Math.min(start+48000,json.length);
+  let end=Math.min(start+24000,json.length);
   if(end<json.length&&/[\uD800-\uDBFF]/.test(json[end-1]))end--;
   parts.push(db.prepare('INSERT INTO canvas_parts(map_id,revision,part,body) VALUES(?,?,?,?)').bind(id,revision,parts.length,json.slice(start,end)));
   start=end;
@@ -73,7 +73,7 @@ export async function listCanvases(env,owner,args={}){
  if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0||offset>10000)fail('Invalid list pagination');
  const where=['owner_id=?','deleted_at IS NULL'],params=[owner];
  if(folderId!==null){where.push('folder_id=?');params.push(folderId);}
- if(query){where.push('title LIKE ?');params.push('%'+query.replace(/[\\%_]/g,m=>'\\'+m)+'%');}
+ if(query){where.push("title LIKE ? ESCAPE '\\'");params.push('%'+query.replace(/[\\%_]/g,m=>'\\'+m)+'%');}
  const condition=where.join(' AND ');
  const total=(await one(env.DB,`SELECT COUNT(*) AS n FROM canvases WHERE ${condition}`,...params)).n;
  const rows=await many(env.DB,`SELECT id,title,layout,folder_id,revision,updated_at,COALESCE(json_extract(content_json,'$.blockCount'),json_array_length(json_extract(content_json,'$.blocks'))) AS node_count FROM canvases WHERE ${condition} ORDER BY updated_at DESC,id LIMIT ? OFFSET ?`,...params,limit,offset);
