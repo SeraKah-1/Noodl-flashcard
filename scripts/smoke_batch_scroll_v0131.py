@@ -33,19 +33,22 @@ async def test(browser,width,height):
     await page.screenshot(path=f'/tmp/noodl-v0.13.1-scroll-{width}.png',full_page=False)
     assert await page.locator('.quiz-batch-question').count()==20
     await page.locator('.quiz-index-drawer summary').click()
-    await page.locator('[data-quiz-action="jump"][data-index="30"]').click()
+    await page.locator('[data-quiz-action="jump"][data-index="34"]').click()
     assert await page.locator('.quiz-batch-question').count()==20
-    assert await page.locator('[data-question-index="30"]').count()==1
-    await page.locator('[data-question-index="30"] .quiz-option').first.click()
+    assert await page.locator('[data-question-index="34"]').count()==1
+    await page.locator('[data-question-index="34"] .quiz-option').first.click()
     await page.wait_for_function("window.__batchTestState.quizPendingActions.length===0")
     await page.select_option('#quizBatchSize','10')
     assert await page.locator('.quiz-batch-question').count()==10
-    assert await page.locator('[data-question-index="30"]').count()==1
+    assert await page.locator('[data-question-index="34"]').count()==1
     await page.locator('[data-quiz-action="next-unanswered"]').click()
-    assert await page.locator('[data-question-index="31"]').count()==1
+    assert await page.locator('[data-question-index="35"]').count()==1
     # Leaving and reopening preserves all saved responses.
     await page.locator('[data-quiz-action="leave"]').click()
     await page.locator('[data-quiz-action="resume"]').click()
+    assert await page.evaluate("window.__batchTestState.quizIndex") == 34
+    top = await page.locator('#quiz-question-35').evaluate('(el)=>el.getBoundingClientRect().top')
+    assert 0 <= top < height / 2, (width, height, top)
     assert '7 / 61 terjawab' in await page.locator('[data-quiz-counter]').inner_text()
     await page.locator('.quiz-index-drawer summary').click()
     await page.locator('[data-quiz-action="jump"][data-index="0"]').click()

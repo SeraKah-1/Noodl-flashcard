@@ -46,6 +46,7 @@ async function initialize(){
    state.decks=cloud.data.decks||[];state.folders=cloud.data.folders||[];state.reviews=[...(cloud.data.reviews||[]),...pending.filter(p=>!(cloud.data.reviews||[]).some(x=>x.id===p.operationId)).map(p=>({...p,id:p.operationId,reviewedAt:p.reviewedAt||new Date().toISOString()}))];state.media=cloud.data.media||[];state.visualBindings=cloud.data.visualBindings||[];state.quizzes=cloud.data.quizSets||[];state.quizFolders=cloud.data.quizFolders||[];state.quizAttempts=cloud.data.quizAttempts||[];state.quizAttempt=cached.quizAttempt||null;state.quizIndex=cached.quizIndex||0;state.visualMaps=cached.visualMaps||[{id:'demo-map-001',title:'DEMO — Peta asma (konsep)',layout:'mindmap',nodeCount:5,folderId:null,revision:1}];state.visualMapFolders=cached.visualMapFolders||[];state.visualMap=cached.visualMap||null;state.visualMaps=cloud.data.visualMaps||[];state.visualMapFolders=cloud.data.visualMapFolders||[];
   }else{state.backend='local';state.decks=cached.decks||[demoDeck(),procedureDemoDeck()];state.folders=cached.folders||[];state.reviews=cached.reviews||[];state.media=cached.media||[];state.visualBindings=cached.visualBindings||[];state.quizzes=cached.quizzes||[demoQuiz()];state.quizFolders=cached.quizFolders||[];state.quizAttempts=cached.quizAttempts||[];state.quizHistoryRecords=cached.quizHistoryRecords||[];state.quizAttempt=cached.quizAttempt||null;state.quizIndex=cached.quizIndex||0;}
   state.initialized=true;await persist();renderStatus();applySettings();navigate(location.hash.slice(1)==='player'?'review':location.hash.slice(1)||'home',{historyMode:'replace'});
+  if(state.route==='quiz-player'&&state.quizAttempt){state.quizIndex=lastSavedQuizIndex(state.quizAttempt);render();quizScrollTo(state.quizIndex,'instant');}
   if(state.backend!=='local'){void flushQueue();if(state.quizPendingActions.length)void quizFlushPending();}
  }catch(e){main.innerHTML=`<div class="empty"><h2>Data lokal tidak tersedia</h2><p>${safe(e.message)}</p><button class="button secondary" id="retryInit">Coba lagi</button></div>`;$('#retryInit')?.addEventListener('click',initialize);}
 }
@@ -876,7 +877,7 @@ function localQuizCall(name,args){if(name==='snapshot')return {quizSets:state.qu
  throw Error('Unsupported local quiz operation '+name);
 }
 async function quizUpdateSnapshot(){if(state.backend==='local'){await persist();return;}const r=await quizCall('snapshot');state.quizzes=r.quizSets||[];state.quizFolders=r.quizFolders||[];state.quizAttempts=r.quizAttempts||[];await persist();}
-function quizScrollTo(index){const target=document.getElementById(`quiz-question-${index+1}`);target?.scrollIntoView({block:'start',behavior:'auto'});}
+function quizScrollTo(index,behavior='auto'){const target=document.getElementById(`quiz-question-${index+1}`);target?.scrollIntoView({block:'start',behavior});}
 function quizJump(index){const a=state.quizAttempt;if(!a)return;const next=Math.max(0,Math.min(a.questions.length-1,index)),oldPage=Math.floor(state.quizIndex/state.quizPageSize),newPage=Math.floor(next/state.quizPageSize);state.quizIndex=next;if(oldPage!==newPage)render();quizRefreshVisible();quizScrollTo(next);void persist();}
 function quizStep(delta){const a=state.quizAttempt;if(!a)return;const {start,size}=quizPageRange();quizJump(start+delta*size);}
 function quizNextUnanswered(){const a=state.quizAttempt;if(!a)return;const n=a.questions.length;for(let k=1;k<=n;k++){const i=(state.quizIndex+k)%n;if(!a.answers?.[a.questions[i].id]?.selectedOptionId){quizJump(i);return;}}toast('Semua soal sudah dijawab. Periksa yang ditandai sebelum kirim.');}
@@ -906,7 +907,7 @@ function acceptRemoteQuizReset(previous, latest){
  clearTimeout(quizRetryTimer);
  return true;
 }
-async function quizFlushPending(){if(quizSaveInFlight)return quizSaveInFlight;const a=state.quizAttempt;if(!a)return;quizSaveInFlight=(async()=>{while(state.quizPendingActions.length){const job=state.quizPendingActions[0];if(job.attemptId!==a.attemptId){state.quizSyncError='Terdapat perubahan dari sesi lain yang belum tersinkronisasi';break;}try{const r=await quizCall('answer',{attemptId:a.attemptId,expectedRevision:a.revision,questionId:job.questionId,selectedOptionId:job.selectedOptionId,flagged:job.flagged,confidence:job.confidence});if(!Number.isInteger(r?.revision))throw Error('Connection interrupted before save confirmation');a.revision=r.revision;clearTimeout(quizRetryTimer);quizRetryDelay=1500;state.quizPendingActions.shift();state.quizSyncError=null;await persist();quizRefreshVisible();}catch(err){
+async function quizFlushPending(){if(quizSaveInFlight)return quizSaveInFlight;const a=state.quizAttempt;if(!a)return;quizSaveInFlight=(async()=>{while(state.quizPendingActions.length){const job=state.quizPendingActions[0];if(job.attemptId!==a.attemptId){state.quizSyncError='Terdapat perubahan dari sesi lain yang belum tersinkronisasi';break;}try{const r=await quizCall('answer',{attemptId:a.attemptId,expectedRevision:a.revision,questionId:job.questionId,selectedOptionId:job.selectedOptionId,flagged:job.flagged,confidence:job.confidence});if(!Number.isInteger(r?.revision))throw Error('Connection interrupted before save confirmation');a.revision=r.revision;if(r.answer?.answeredAt&&a.answers[job.questionId])a.answers[job.questionId].answeredAt=r.answer.answeredAt;clearTimeout(quizRetryTimer);quizRetryDelay=1500;state.quizPendingActions.shift();state.quizSyncError=null;await persist();quizRefreshVisible();}catch(err){
  if(/revision changed/i.test(err.message)){
   try{
    const latest=await quizCall('getAttempt',{attemptId:a.attemptId});
@@ -930,7 +931,21 @@ async function quizFlushPending(){if(quizSaveInFlight)return quizSaveInFlight;co
   break;
  }
  state.quizSyncError=err.message||String(err);await persist();quizRefreshVisible();scheduleQuizRetry(err);break;}}})().finally(()=>{quizSaveInFlight=null;quizRefreshVisible();});return quizSaveInFlight;}
-async function quizOpenAttempt(id){if(state.quizPendingActions.length&&state.quizAttempt?.attemptId!==id)throw Error('Ada jawaban belum tersimpan; ulangi simpan dahulu');const attempt=await quizCall('getAttempt',{attemptId:id});if(attempt.status==='submitted'){state.quizResult=await quizCall('analysis',{attemptId:id});state.quizResultPage=0;navigate('quiz-result');}else{acceptRemoteQuizReset(state.quizAttempt,attempt);if(state.quizPendingActions.length&&state.quizAttempt?.attemptId===id){for(const [qid,answer] of Object.entries(state.quizAttempt.answers||{}))if(state.quizPendingActions.some(j=>j.questionId===qid))attempt.answers[qid]=answer;}state.quizAttempt=attempt;state.quizIndex=Math.max(0,Math.min(state.quizIndex,attempt.questions.length-1));navigate('quiz-player');if(state.quizPendingActions.length)void quizFlushPending();}await persist();}
+function lastSavedQuizIndex(attempt){
+ const pending = state.quizPendingActions.filter(job=>job.attemptId===attempt.attemptId).at(-1);
+ if(pending){
+  const index = attempt.questions.findIndex(question=>question.id===pending.questionId);
+  if(index>=0) return index;
+ }
+ let index = 0;
+ let latest = -Infinity;
+ attempt.questions.forEach((question,position)=>{
+  const time = Date.parse(attempt.answers?.[question.id]?.answeredAt);
+  if(time>latest){latest=time;index=position;}
+ });
+ return index;
+}
+async function quizOpenAttempt(id){if(quizSaveInFlight)await quizSaveInFlight;if(state.quizPendingActions.length&&state.quizAttempt?.attemptId!==id)throw Error('Ada jawaban belum tersimpan; ulangi simpan dahulu');const attempt=await quizCall('getAttempt',{attemptId:id});if(attempt.status==='submitted'){state.quizResult=await quizCall('analysis',{attemptId:id});state.quizResultPage=0;navigate('quiz-result');}else{acceptRemoteQuizReset(state.quizAttempt,attempt);if(state.quizPendingActions.length&&state.quizAttempt?.attemptId===id){for(const [qid,answer] of Object.entries(state.quizAttempt.answers||{}))if(state.quizPendingActions.some(j=>j.questionId===qid))attempt.answers[qid]=answer;}state.quizAttempt=attempt;state.quizIndex=lastSavedQuizIndex(attempt);navigate('quiz-player');quizScrollTo(state.quizIndex,'instant');if(state.quizPendingActions.length)void quizFlushPending();}await persist();}
 async function quizStart(setId){if(state.quizBusy)return;if(state.quizPendingActions.length)throw Error('Selesaikan sinkronisasi jawaban sesi sebelumnya dahulu');
  const range=document.querySelector(`.quiz-range-select[data-quiz-id="${CSS.escape(setId)}"]`)?.value||'all';
  const [offset,count]=range==='all'?[null,null]:range.split(':').map(Number);
