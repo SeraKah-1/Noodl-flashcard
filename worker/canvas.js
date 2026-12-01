@@ -1,0 +1,144 @@
+import {place,move} from '../shared/canvasLogic.js';
+// v0.15 Canvases: model writes semantic JSON; the Noodl player renders it.
+// Completely independent of flashcard review and the Batch Quiz engine.
+const now=()=>new Date().toISOString(),uid=()=>crypto.randomUUID();
+const LAYOUTS=['mindmap','flowchart','comparison'];
+const REQUIRES=['none','optional','required_for_node'];
+
+function fail(message,status=400){const e=new Error(message);e.status=status;throw e;}
+function string(v,label,max=240,optional=false){if(optional&&(v===undefined||v===null))return '';if(typeof v!=='string'||(!optional&&!v.trim())||v.length>max)fail(`Invalid ${label}`);return v.trim();}
+function nullableId(v,label='ID'){return v==null||v===''?null:string(v,label,120);}
+function plain(v){return v!==null&&typeof v==='object'&&!Array.isArray(v);}
+const one=(db,sql,...a)=>db.prepare(sql).bind(...a).first();
+const many=async(db,sql,...a)=>(await db.prepare(sql).bind(...a).all()).results;
+
+const fingerprint=async v=>{const bytes=new TextEncoder().encode(JSON.stringify(v));const hash=await crypto.subtle.digest('SHA-256',bytes);return [...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,'0')).join('');};
+const clone=v=>JSON.parse(JSON.stringify(v));
+function nameKey(name){return name.normalize('NFKC').toLocaleLowerCase('id');}
+async function folder(env,owner,id){if(!id)return null;const row=await one(env.DB,'SELECT id,parent_id FROM canvas_folders WHERE owner_id=? AND id=? AND deleted_at IS NULL',owner,id);if(!row)fail('Canvas folder not found',404);return row;}
+async function folderDepth(env,owner,parentId){let depth=0;const seen=new Set();while(parentId){if(seen.has(parentId)||++depth>6)fail('Invalid Canvas folder cycle or depth');seen.add(parentId);parentId=(await folder(env,owner,parentId)).parent_id;}return depth;}
+export async function listCanvasFolders(env,owner){const rows=await many(env.DB,'SELECT id,name,parent_id,revision,updated_at FROM canvas_folders WHERE owner_id=? AND deleted_at IS NULL ORDER BY name_key LIMIT 1000',owner);return {folders:rows.map(r=>({id:r.id,name:r.name,parentId:r.parent_id,revision:r.revision,updatedAt:r.updated_at}))};}
+export async function createCanvasFolder(env,owner,args={}){
+ const operationId=string(args.operationId,'operationId',120);
+ const name=string(args.name,'folder name',72).replace(/\s+/g,' '),parentId=nullableId(args.parentId,'parentId');
+ if(name==='.'||name==='..'||/[/\\\u0000-\u001f\u007f]/.test(name))fail('Invalid folder name');
+ const hash=await fingerprint({type:'canvas-create-folder',name,parentId});
+ const previous=await receipt(env,owner,operationId,hash);if(previous)return previous;
+ if(parentId&&(await folderDepth(env,owner,parentId))>=6)fail('Maximum six Canvas folder levels');
+ const at=now(),id=uid(),result={folderId:id,name,parentId,revision:1};
+ try{await env.DB.batch([opInsert(env.DB,owner,operationId,hash,result,at),env.DB.prepare('INSERT INTO canvas_folders(id,owner_id,parent_id,name,name_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').bind(id,owner,parentId,name,nameKey(name),at,at)]);}
+ catch(e){const duplicate=await receipt(env,owner,operationId,hash);if(duplicate)return duplicate;if(/UNIQUE/i.test(String(e)))fail('Canvas folder name already exists here',409);throw e;}
+ return result;
+}
+function num(v,k,min,max,d){if(v===undefined)return d;if(!Number.isFinite(v)||v<min||v>max)fail('Invalid '+k);return v;}
+function node(raw){
+ if(!plain(raw))fail('Invalid block');const id=string(raw.id,'id',120),type=raw.type;
+ if(!/^[a-zA-Z0-9][\w.-]{0,119}$/.test(id)||!['mermaid','note','image','group'].includes(type))fail('Invalid block ID or type');
+ const code=string(raw.code,'code',24000,true);
+ if(type==='mermaid'&&(!code||/^\s*---|%%\s*\{|<\s*\/?\s*(?:script|iframe|img|object|embed)\b|^\s*click\s/im.test(code)))fail('Unsafe or empty Mermaid source');
+ const imageAssetId=nullableId(raw.imageAssetId);if(type==='image'?!imageAssetId:!!imageAssetId)fail('Use approved imageAssetId only in image blocks');
+ return {id,type,title:string(raw.title,'title',160),code:type==='mermaid'?code:'',text:string(raw.text,'text',12000,true),source:string(raw.source,'source',500,true),imageAssetId,groupId:nullableId(raw.groupId),x:num(raw.x,'x',-1e8,1e8,0),y:num(raw.y,'y',-1e8,1e8,0),width:num(raw.width,'width',160,10000,type==='group'?1000:640),height:num(raw.height,'height',100,10000,type==='group'?800:420),order:num(raw.order,'order',0,1e9,0),locked:raw.locked===true};
+}
+function edge(v){if(!plain(v))fail('Invalid edge');return {from:string(v.from,'from',120),to:string(v.to,'to',120),label:string(v.label,'label',120,true)};}
+export function validateCanvasContent(v){if(!plain(v)||!Array.isArray(v.blocks)||!Array.isArray(v.edges)||v.blocks.length>2000||v.edges.length>4000)fail('Invalid or oversized canvas');const blocks=v.blocks.map(node),edges=v.edges.map(edge),ids=new Map(blocks.map(b=>[b.id,b]));
+ if(ids.size!==blocks.length)fail('Duplicate block ID');for(const b of blocks)if(b.groupId&&(b.type==='group'||ids.get(b.groupId)?.type!=='group'))fail('Invalid group membership');
+ const seen=new Set();for(const e of edges){const k=JSON.stringify(e);if(!ids.has(e.from)||!ids.has(e.to)||e.from===e.to||seen.has(k))fail('Invalid or duplicate edge');seen.add(k);}
+ const result={layout:'canvas',blocks,edges};if(new TextEncoder().encode(JSON.stringify(result)).length>1800000)fail('Canvas storage limit reached');return result;}
+async function verifyReferences(env,owner,id,doc){const ids=[...new Set(doc.blocks.map(b=>b.imageAssetId).filter(Boolean))];for(let i=0;i<ids.length;i+=50){const part=ids.slice(i,i+50),rows=await many(env.DB,"SELECT id FROM media WHERE owner_id=? AND status='approved' AND id IN ("+part.map(()=>'?').join(',')+")",owner,...part);if(rows.length!==part.length)fail('Image not authorized',409);}}
+function incoming(raw,others){try{return node(place(node(raw),others,raw.placement??{mode:raw.x!==undefined&&raw.y!==undefined?'absolute':'auto'}));}catch(e){fail(e.message);}}
+function documentWrite(db,id,revision,content){
+ const json=JSON.stringify(content);
+ if(json.length<=48000)return {body:json,parts:[]};
+ const parts=[];
+ for(let start=0;start<json.length;){
+  let end=Math.min(start+48000,json.length);
+  if(end<json.length&&/[\uD800-\uDBFF]/.test(json[end-1]))end--;
+  parts.push(db.prepare('INSERT INTO canvas_parts(map_id,revision,part,body) VALUES(?,?,?,?)').bind(id,revision,parts.length,json.slice(start,end)));
+  start=end;
+ }
+ return {body:JSON.stringify({chunked:true,blockCount:content.blocks.length}),parts};
+}
+async function readContent(env,row){
+ const content=JSON.parse(row.content_json);
+ if(!content.chunked)return content;
+ const rows=await many(env.DB,'SELECT body FROM canvas_parts WHERE map_id=? AND revision=? ORDER BY part',row.id,row.revision);
+ if(!rows.length)fail('Canvas revision changed; read again',409);
+ return JSON.parse(rows.map(r=>r.body).join(''));
+}
+async function owned(env,owner,id){const r=await one(env.DB,'SELECT * FROM canvases WHERE id=? AND owner_id=? AND deleted_at IS NULL',id,owner);if(!r)fail('Canvas not found',404);return r;}
+async function present(env,row){return {id:row.id,canvasId:row.id,title:row.title,layout:row.layout,folderId:row.folder_id,revision:row.revision,createdAt:row.created_at,updatedAt:row.updated_at,...await readContent(env,row)};}
+export async function listCanvases(env,owner,args={}){
+ const folderId=nullableId(args.folderId,'folderId'),query=typeof args.query==='string'?args.query.trim().slice(0,100):'';
+ const limit=args.limit===undefined?100:args.limit,offset=args.offset===undefined?0:args.offset;
+ if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0||offset>10000)fail('Invalid list pagination');
+ const where=['owner_id=?','deleted_at IS NULL'],params=[owner];
+ if(folderId!==null){where.push('folder_id=?');params.push(folderId);}
+ if(query){where.push('title LIKE ?');params.push('%'+query.replace(/[\\%_]/g,m=>'\\'+m)+'%');}
+ const condition=where.join(' AND ');
+ const total=(await one(env.DB,`SELECT COUNT(*) AS n FROM canvases WHERE ${condition}`,...params)).n;
+ const rows=await many(env.DB,`SELECT id,title,layout,folder_id,revision,updated_at,COALESCE(json_extract(content_json,'$.blockCount'),json_array_length(json_extract(content_json,'$.blocks'))) AS node_count FROM canvases WHERE ${condition} ORDER BY updated_at DESC,id LIMIT ? OFFSET ?`,...params,limit,offset);
+ const items=rows.map(r=>({id:r.id,canvasId:r.id,title:r.title,layout:r.layout,folderId:r.folder_id,revision:r.revision,updatedAt:r.updated_at,blockCount:r.node_count}));
+ return {canvases:items,total,offset,nextOffset:offset+limit<total?offset+limit:null};
+}
+export async function getCanvasFull(env,owner,args){return present(env,await owned(env,owner,string(args.canvasId,'canvasId',120)));}
+export async function getCanvas(env,owner,args){const d=await getCanvasFull(env,owner,args),offset=args.offset??0,limit=args.limit??50;if(!Number.isInteger(offset)||offset<0||!Number.isInteger(limit)||limit<1||limit>100)fail('Invalid pagination');const {blocks,edges,...meta}=d,part=blocks.slice(offset,offset+limit),ids=new Set(part.map(b=>b.id));return {...meta,blocks:part.map(({code,text,...b})=>b),edges:edges.filter(e=>ids.has(e.from)),total:blocks.length,nextOffset:offset+limit<blocks.length?offset+limit:null};}
+export async function getCanvasBlock(env,owner,args){const d=await getCanvasFull(env,owner,args),block=d.blocks.find(b=>b.id===args.blockId);if(!block)fail('Block not found',404);return {canvasId:d.id,revision:d.revision,block};}
+export async function canvasSnapshot(env,owner){const [maps,folders]=await Promise.all([listCanvases(env,owner,{limit:100}),listCanvasFolders(env,owner)]);return {canvases:maps.canvases,canvasFolders:folders.folders};}
+async function receipt(env,owner,id,hash){if(!id)return null;const r=await one(env.DB,'SELECT result_json FROM operations WHERE owner_id=? AND id=?',owner,id);if(!r)return null;const saved=JSON.parse(r.result_json);if(saved.__payloadHash!==hash)fail('operationId was reused with different Canvas arguments',409);const {__payloadHash,...result}=saved;return result;}
+function opInsert(db,owner,id,hash,result,at,guard){
+ const nonce=uid();const sql=guard?`INSERT INTO operations(owner_id,id,result_json,nonce,created_at) VALUES(?,?,?,CASE WHEN EXISTS(SELECT 1 FROM canvases WHERE id=? AND owner_id=? AND revision=? AND deleted_at IS NULL) THEN ? ELSE NULL END,?)`:'INSERT INTO operations(owner_id,id,result_json,nonce,created_at) VALUES(?,?,?,?,?)';
+ return guard?db.prepare(sql).bind(owner,id,JSON.stringify({...result,__payloadHash:hash}),guard.canvasId,owner,guard.revision,nonce,at):db.prepare(sql).bind(owner,id,JSON.stringify({...result,__payloadHash:hash}),nonce,at);
+}
+export async function createCanvas(env,owner,args={}){
+ const operationId=string(args.operationId,'operationId',120),title=string(args.title,'title',160),folderId=nullableId(args.folderId,'folderId');
+ if(!Array.isArray(args.blocks)||args.blocks.length>50)fail('Create at most 50 blocks');const blocks=[];for(const b of args.blocks)blocks.push(incoming(b,blocks));const content=validateCanvasContent({blocks,edges:args.edges??[]});
+ const hash=await fingerprint({type:'canvas-create',title,folderId,content});
+ const previous=await receipt(env,owner,operationId,hash);if(previous)return previous;
+ await folder(env,owner,folderId);const id=uid(),at=now();await verifyReferences(env,owner,id,content);
+ const result={canvasId:id,id,title,layout:content.layout,revision:1,blockCount:content.blocks.length,edgeCount:content.edges.length,createdAt:at};
+ const doc=documentWrite(env.DB,id,1,content);
+ try{await env.DB.batch([opInsert(env.DB,owner,operationId,hash,result,at),env.DB.prepare('INSERT INTO canvases(id,owner_id,folder_id,title,layout,content_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').bind(id,owner,folderId,title,content.layout,doc.body,at,at),...doc.parts]);}
+ catch(e){const duplicate=await receipt(env,owner,operationId,hash);if(duplicate)return duplicate;throw e;}
+ return result;
+}
+export function patched(before,changes){
+ if(!Array.isArray(changes)||!changes.length||changes.length>100)fail('Patch requires 1–100 operations');
+ const next=clone(before);let title,folderId;
+ for(const c of changes){if(!plain(c))fail('Invalid operation');const b=next.blocks.find(v=>v.id===c.blockId);
+ switch(c.op){
+ case 'add_block':next.blocks.push(incoming(c.block,next.blocks));break;
+ case 'update_block':if(!b||!plain(c.fields)||Object.keys(c.fields).some(k=>!['title','code','text','source','imageAssetId','groupId','x','y','width','height','order','locked'].includes(k)))fail('Invalid update');if(b.locked&&Object.keys(c.fields).some(k=>k!=='locked'))fail('Unlock before edit');if(b.type==='group'&&(c.fields.x!==undefined||c.fields.y!==undefined))fail('Use move_block for groups');next.blocks[next.blocks.indexOf(b)]=node({...b,...c.fields});break;
+ case 'move_block':try{next.blocks=move(next.blocks,c.blockId,num(c.x,'x',-1e8,1e8,0),num(c.y,'y',-1e8,1e8,0));}catch(e){fail(e.message);}break;
+ case 'remove_block':if(!b||b.locked)fail('Missing or locked block');next.blocks=next.blocks.filter(v=>v.id!==b.id).map(v=>v.groupId===b.id?{...v,groupId:null}:v);next.edges=next.edges.filter(e=>e.from!==b.id&&e.to!==b.id);break;
+ case 'add_edge':next.edges.push(edge(c.edge));break;
+ case 'remove_edge':next.edges=next.edges.filter(v=>JSON.stringify(v)!==JSON.stringify(edge(c.edge)));break;
+ case 'auto_layout':{const chosen=Array.isArray(c.blockIds)?new Set(c.blockIds):null;const movable=next.blocks.filter(v=>!v.locked&&v.type!=='group'&&!v.groupId&&(!chosen||chosen.has(v.id)));const fixed=next.blocks.filter(v=>!movable.includes(v));for(const b of movable)fixed.push(incoming({...b,placement:{mode:'auto'}},fixed));next.blocks=fixed;break;}
+ case 'set_title':title=string(c.title,'title',160);break;
+ case 'set_folder':folderId=nullableId(c.folderId);break;
+ default:fail('Unsupported operation '+c.op);
+ }}
+ return {content:validateCanvasContent(next),title,folderId};
+}
+export async function patchCanvas(env,owner,args={}){
+ const operationId=string(args.operationId,'operationId',120),canvasId=string(args.canvasId,'canvasId',120),rev=args.expectedRevision;
+ if(!Number.isInteger(rev)||rev<1)fail('Invalid expectedRevision');
+ const hash=await fingerprint({type:'canvas-patch',canvasId,rev,changes:args.changes});const previous=await receipt(env,owner,operationId,hash);if(previous)return previous;
+ const old=await owned(env,owner,canvasId);if(old.revision!==rev)fail('Canvas revision changed; read the latest map first',409);
+ const {content,title,folderId}=patched(await readContent(env,old),args.changes);
+ const finalFolder=folderId===undefined?old.folder_id:folderId;await folder(env,owner,finalFolder);await verifyReferences(env,owner,canvasId,content);
+ const at=now(),result={canvasId,revision:rev+1,layout:content.layout,title:title??old.title,blockCount:content.blocks.length,edgeCount:content.edges.length,updatedAt:at};
+ const doc=documentWrite(env.DB,canvasId,rev+1,content);
+ try{await env.DB.batch([opInsert(env.DB,owner,operationId,hash,result,at,{canvasId,revision:rev}),...doc.parts,env.DB.prepare('UPDATE canvases SET content_json=?,title=?,layout=?,folder_id=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND revision=? AND deleted_at IS NULL').bind(doc.body,title??old.title,content.layout,finalFolder,at,canvasId,owner,rev),env.DB.prepare('DELETE FROM canvas_parts WHERE map_id=? AND revision<?').bind(canvasId,rev+1)]);}
+ catch(e){const duplicate=await receipt(env,owner,operationId,hash);if(duplicate)return duplicate;if(/NOT NULL constraint failed: operations\.nonce/i.test(String(e)))fail('Canvas revision changed; refresh and retry',409);throw e;}
+ return result;
+}
+export async function deleteCanvas(env,owner,args={}){
+ const operationId=string(args.operationId,'operationId',120),canvasId=string(args.canvasId,'canvasId',120),rev=args.expectedRevision;
+ if(!Number.isInteger(rev)||rev<1)fail('Invalid expectedRevision');
+ const hash=await fingerprint({type:'canvas-delete',canvasId,rev}),previous=await receipt(env,owner,operationId,hash);if(previous)return previous;
+ const old=await owned(env,owner,canvasId);if(old.revision!==rev)fail('Canvas revision changed',409);
+ const at=now(),result={canvasId,deleted:true,revision:rev+1};
+ try{await env.DB.batch([opInsert(env.DB,owner,operationId,hash,result,at,{canvasId,revision:rev}),env.DB.prepare('UPDATE canvases SET deleted_at=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND revision=? AND deleted_at IS NULL').bind(at,at,canvasId,owner,rev)]);}
+ catch(e){const duplicate=await receipt(env,owner,operationId,hash);if(duplicate)return duplicate;if(/NOT NULL constraint failed: operations\.nonce/i.test(String(e)))fail('Canvas revision changed',409);throw e;}
+ return result;
+}

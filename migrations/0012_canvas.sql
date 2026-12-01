@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS canvas_folders(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,parent_id TEXT REFERENCES canvas_folders(id),name TEXT NOT NULL,name_key TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS canvas_folder_siblings ON canvas_folders(owner_id,COALESCE(parent_id,''),name_key) WHERE deleted_at IS NULL;
+CREATE TABLE IF NOT EXISTS canvases(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,folder_id TEXT REFERENCES canvas_folders(id),title TEXT NOT NULL,layout TEXT NOT NULL DEFAULT 'canvas',content_json TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT);
+CREATE INDEX IF NOT EXISTS canvases_owner ON canvases(owner_id,folder_id,updated_at DESC);
+CREATE TABLE IF NOT EXISTS canvas_parts(map_id TEXT NOT NULL REFERENCES canvases(id),revision INTEGER NOT NULL,part INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(map_id,revision,part));
