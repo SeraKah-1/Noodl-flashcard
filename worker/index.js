@@ -1,4 +1,4 @@
-import {quizSnapshot,listQuizFolders,createQuizFolder,renameQuizFolder,moveQuizFolder,deleteQuizFolder,moveQuizSet,listQuizSets,getQuizSet,createQuizSet,updateQuizSet,startQuizAttempt,getQuizAttempt,answerQuizQuestion,resetQuizAttempt,submitQuizAttempt,listQuizAttempts,getQuizAttemptAnalysis} from './quizzes.js';
+import {quizSnapshot,listQuizFolders,createQuizFolder,renameQuizFolder,moveQuizFolder,deleteQuizFolder,moveQuizSet,listQuizSets,getQuizSet,createQuizSet,updateQuizSet,startQuizAttempt,getQuizAttempt,answerQuizQuestion,resetQuizAttempt,deleteQuizAttempt,submitQuizAttempt,listQuizAttempts,getQuizAttemptAnalysis} from './quizzes.js';
 import {mediaRequirementOf} from '../shared/mediaPolicy.js';
 import {createDeckShare,listDeckShares,revokeDeckShare,getSharedDeck,serveSharedImage} from './sharing.js';
 import {validateCard,validateDeckInput,validateReview,validateProvenance,validateVisualReview} from './validation.js';
@@ -386,6 +386,8 @@ export const TOOLS=[
  tool('app_start_quiz_attempt','Start a quiz from the UI; returns questions WITHOUT answer keys. Server freezes a snapshot.',{quizId:schema,operationId:schema,shuffleQuestions:{type:'boolean'},shuffleOptions:{type:'boolean'}},['quizId','operationId'],{appOnly:true}),
  tool('app_get_quiz_attempt','Read one owner attempt; hides answer keys while in progress.',{attemptId:schema},['attemptId'],{readOnly:true,appOnly:true}),
  tool('app_answer_quiz_question','Save one answer/flag/confidence with optimistic revision; do not expose answer key.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1},questionId:schema,selectedOptionId:{type:['string','null']},flagged:{type:'boolean'},confidence:{type:['integer','null'],minimum:1,maximum:3}},['attemptId','expectedRevision','questionId'],{appOnly:true}),
+ tool('reset_quiz_attempt','Reset answers, flags and confidence in one in-progress Batch Quiz attempt. Use attemptId and revision from list_quiz_attempts as attemptId and expectedRevision. The question bank and other attempts are preserved.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1}},['attemptId','expectedRevision'],{destructive:true}),
+ tool('delete_quiz_attempt','Permanently delete one in-progress or submitted Batch Quiz attempt, including its answers, score and analysis. Use attemptId and revision from list_quiz_attempts. Its quiz bank and other attempts are preserved.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1}},['attemptId','expectedRevision'],{destructive:true}),
  tool('app_reset_quiz_attempt','Clear answers, confidence and flags for the current unsubmitted attempt after user confirmation.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1}},['attemptId','expectedRevision'],{appOnly:true}),
  tool('app_submit_quiz_attempt','Lock quiz answers and calculate score server-side.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1}},['attemptId','expectedRevision'],{appOnly:true}),
  tool('app_quiz_snapshot','Refresh Quiz-only banks, folders, and attempt summaries.',{},[],{readOnly:true,appOnly:true}),
@@ -416,6 +418,8 @@ export async function callTool(name,env,owner,args={}){
   case 'app_start_quiz_attempt':return await startQuizAttempt(env,owner,args);
   case 'app_get_quiz_attempt':return await getQuizAttempt(env,owner,args);
   case 'app_answer_quiz_question':return await answerQuizQuestion(env,owner,args);
+  case 'delete_quiz_attempt':return await deleteQuizAttempt(env,owner,args);
+  case 'reset_quiz_attempt':
   case 'app_reset_quiz_attempt':return await resetQuizAttempt(env,owner,args);
   case 'app_submit_quiz_attempt':return await submitQuizAttempt(env,owner,args);
   case 'list_folders':return {folders:await listFolders(env.DB,owner)};

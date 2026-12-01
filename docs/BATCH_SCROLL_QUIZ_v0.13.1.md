@@ -54,3 +54,7 @@ The browser script creates a **local demo attempt with 61 questions** and verifi
 ## Ordering questions from ChatGPT
 
 Read `get_quiz_question_order({quizId})` for numbered previews, IDs and the revision. Call `update_quiz_set` with `quizId`, `expectedRevision` and `questionOrder` containing every existing question ID once in the desired sequence. New attempts use that sequence by default. Earlier attempts retain their snapshot.
+
+## Managing an attempt through MCP
+
+Use `list_quiz_attempts` to locate an attempt by quiz, start time and status. Pass its `attemptId` and current `revision` (as `expectedRevision`) to `reset_quiz_attempt` to clear progress in an active session, or to `delete_quiz_attempt` to permanently remove that session and its analysis. Both operations preserve the question bank.

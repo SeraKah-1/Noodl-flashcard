@@ -135,3 +135,26 @@ test('reset clears only the owned in-progress attempt and preserves its question
  assert.deepEqual(await callTool('get_quiz_set',env,'alice',{quizId:bank.id}),bank);
  await assert.rejects(reset('alice',completed.attemptId,2),/Submitted/);
 });
+
+test('MCP manages only the selected owned attempt and requires its current revision', async () => {
+ const env=envFixture(), bank=await set(env);
+ const start=operationId=>callTool('app_start_quiz_attempt',env,'alice',{quizId:bank.id,operationId});
+ const keep=await start('keep'), target=await start('target');
+ const args={attemptId:target.attemptId,expectedRevision:1};
+ await callTool('app_answer_quiz_question',env,'alice',{...args,questionId:target.questions[0].id,selectedOptionId:'B'});
+ await assert.rejects(callTool('delete_quiz_attempt',env,'alice',args),/changed/);
+ const reset=await callTool('reset_quiz_attempt',env,'alice',{...args,expectedRevision:2});
+ assert.equal(reset.revision,3);
+ await callTool('app_submit_quiz_attempt',env,'alice',{...args,expectedRevision:3});
+ const history=await callTool('list_quiz_attempts',env,'alice',{});
+ const selected=history.attempts.find(a=>a.attemptId===target.attemptId);
+ args.expectedRevision=selected.revision;
+ await assert.rejects(callTool('delete_quiz_attempt',env,'bob',args),/not found/i);
+ await assert.rejects(callTool('reset_quiz_attempt',env,'alice',args),/Submitted/);
+ assert.equal((await callTool('delete_quiz_attempt',env,'alice',args)).deleted,true);
+ await assert.rejects(callTool('get_quiz_attempt_analysis',env,'alice',args),/not found/i);
+ assert.deepEqual((await callTool('list_quiz_attempts',env,'alice',{})).attempts.map(a=>a.attemptId),[keep.attemptId]);
+ assert.deepEqual(await callTool('get_quiz_set',env,'alice',{quizId:bank.id}),bank);
+ assert.notEqual((await start('target')).attemptId,target.attemptId);
+ await callTool('delete_quiz_attempt',env,'alice',{attemptId:keep.attemptId,expectedRevision:1});
+});

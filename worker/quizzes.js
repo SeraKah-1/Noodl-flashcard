@@ -117,6 +117,21 @@ export async function resetQuizAttempt(env, owner, args){
  await changed(env.DB, "UPDATE quiz_attempts SET answers_json='{}',revision=revision+1 WHERE id=? AND owner_id=? AND revision=? AND status='in_progress'", id, owner, revision);
  return {revision:revision+1};
 }
+export async function deleteQuizAttempt(env, owner, args){
+ const id = text(args.attemptId, 'attemptId', 120);
+ const revision = integer(args.expectedRevision, 'expectedRevision', 1, 1e9);
+ await ownedAttempt(env, owner, id);
+ const db = env.DB;
+ // Remove the matching start receipt in the same transaction as its attempt.
+ const [, removed] = await db.batch([
+  db.prepare(`DELETE FROM operations WHERE owner_id=? AND json_extract(result_json,'$.attemptId')=?
+   AND EXISTS (SELECT 1 FROM quiz_attempts WHERE owner_id=? AND id=? AND revision=?)`)
+   .bind(owner,id,owner,id,revision),
+  db.prepare('DELETE FROM quiz_attempts WHERE owner_id=? AND id=? AND revision=?').bind(owner,id,revision)
+ ]);
+ if(!removed.meta?.changes) bad('Quiz attempt changed; refresh history and retry',409);
+ return {attemptId:id,deleted:true};
+}
 export async function submitQuizAttempt(env,owner,args){const row=await ownedAttempt(env,owner,text(args.attemptId,'attemptId',120));if(row.status==='submitted')return {summary:attemptSummary(row),alreadySubmitted:true};
  const revision=integer(args.expectedRevision,'expectedRevision',1,1e9);if(revision!==row.revision)bad('Attempt revision changed; reload your answers',409);
  const questions=JSON.parse(row.snapshot_json),answers=JSON.parse(row.answers_json),items=questionResults(questions,answers),correct=items.filter(x=>x.isCorrect).length,unanswered=items.filter(x=>x.unanswered).length,result={correct,total:items.length,unanswered,percent:Math.round(correct/items.length*100),items};const at=timestamp();
