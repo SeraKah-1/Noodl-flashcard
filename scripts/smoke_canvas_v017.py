@@ -133,8 +133,27 @@ async def scenario(browser,width,height):
  await page.locator('[data-cv="add-section"]').click()
  await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
  assert doc['blocks'][-1]['section'] is True
+ section_id=doc['blocks'][-1]['id']
+ result=await page.evaluate("""async ()=>{const {elkSectionLayout}=await import('/elkLayout.js');const base={type:'mermaid',x:0,y:0,width:200,height:120,order:0,locked:false};const blocks=[{...base,id:'section',type:'group',section:true,width:1000,height:800},{...base,id:'c',sectionId:'section'},{...base,id:'a',sectionId:'section'},{...base,id:'b',sectionId:'section'}];const laid=await elkSectionLayout(blocks,'section',[{from:'c',to:'a'},{from:'a',to:'b'}]);return Object.fromEntries(laid.map(n=>[n.id,n.y]));}""")
+ assert result['c']<result['a']<result['b'],result
  await page.locator('[data-cv="outline"]').first.click()
  assert await page.locator('.cv-outline-tree').get_by_text('Cardiovascular section',exact=True).is_visible()
+ await page.locator('.cv-outline-tree').get_by_text('Overview',exact=True).click()
+ if await page.locator('.cv-outline').is_visible(): await page.locator('[data-cv="outline"]').first.click()
+ await page.locator('[data-cv="arrange"]').click()
+ await page.locator('[data-cv="move-section"]').click()
+ await page.locator('.cv-dialog select').select_option(section_id)
+ await page.get_by_role('button',name='Pindahkan',exact=True).click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][0]['sectionId']==section_id
+ assert next(b for b in doc['blocks'] if b.get('display')=='sticky')['sectionId']==section_id
+ await page.locator('[data-cv="undo"]').click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][0]['sectionId'] is None
+ await page.locator('[data-cv="redo"]').click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert doc['blocks'][0]['sectionId']==section_id
+ await page.locator('[data-cv="outline"]').first.click()
  await page.locator('.cv-outline-tree').get_by_text('Cardiovascular section',exact=True).click()
  if await page.locator('.cv-outline').is_visible(): await page.locator('[data-cv="outline"]').first.click()
  await page.locator('[data-cv="arrange"]').click()
