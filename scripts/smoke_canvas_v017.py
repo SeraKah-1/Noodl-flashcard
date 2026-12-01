@@ -1,0 +1,66 @@
+"""Browser smoke test: actual app + local Mermaid, controlled owner API."""
+import asyncio, json, subprocess, os
+from pathlib import Path
+from playwright.async_api import async_playwright
+ROOT=Path(__file__).resolve().parent.parent
+ID='00000000-0000-4000-8000-000000000001'
+# explicit dictionaries avoid duplicate default keys
+def fixture():
+ base=dict(x=0,y=0,width=640,height=420,order=0,review=True,locked=False,code='',text='',source='',imageAssetId=None,groupId=None)
+ return dict(id=ID,canvasId=ID,title='Canvas smoke',revision=1,blocks=[dict(base,id='m',type='mermaid',title='Overview',code='flowchart TD\nA[Start] --> B[End]'),dict(base,id='n',type='note',title='Extra',text='Detail',x=700,review=False)],edges=[dict(from_='m',to='n',label='related')])
+async def scenario(browser,width,height):
+ doc=fixture()
+ doc['edges'][0]['from']=doc['edges'][0].pop('from_')
+ ctx=await browser.new_context(viewport={'width':width,'height':height},has_touch=width<500,is_mobile=width<500,service_workers='block')
+ page=await ctx.new_page(); errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+ sent=[];reports=[]
+ async def api(route):
+  p=route.request.url.split('/api/',1)[-1]
+  if p=='snapshot': data=dict(ownerId='smoke-'+str(width),decks=[],folders=[],reviews=[],media=[],visualBindings=[],quizSets=[],quizFolders=[],quizAttempts=[],canvases=[dict(id=ID,title=doc['title'],revision=doc['revision'],blockCount=2,folderId=None)],canvasFolders=[])
+  elif p=='canvases/'+ID: data=doc
+  elif p=='canvases/report': reports.append(route.request.post_data_json);data={'recorded':True}
+  elif p=='canvases/patch':
+   req=route.request.post_data_json;sent.append(req);assert req['expectedRevision']==doc['revision'];doc['revision']+=1
+   for op in req['changes']:
+    if op['op']=='move_block':
+     target=next(b for b in doc['blocks'] if b['id']==op['blockId']);target.update(x=op['x'],y=op['y'])
+    elif op['op']=='update_block': next(b for b in doc['blocks'] if b['id']==op['blockId']).update(op['fields'])
+   data={'revision':doc['revision']}
+  else: data={}
+  await route.fulfill(status=200,content_type='application/json',body=json.dumps(data))
+ await page.route('**/api/**',api)
+ await page.goto('http://127.0.0.1:3097/')
+ await page.locator('.dock [data-nav="visual-maps"]').click()
+ await page.get_by_role('button',name='Canvas smoke',exact=False).click()
+ await page.locator('.cv-root').wait_for()
+ await page.locator('.cv-jump').select_option('m')
+ await page.locator('.cv-block[data-id="m"] img').wait_for(timeout=35000)
+ assert await page.locator('.cv-block[data-id="m"] img').evaluate('(e)=>e.complete && e.naturalWidth>0')
+ await page.locator('[data-cv="review"]').click()
+ assert await page.locator('.cv-dialog textarea').count()==0
+ assert await page.get_by_role('button',name='Next →').is_disabled()
+ await page.get_by_role('button',name='Tutup',exact=True).click()
+ await page.locator('[data-edit="m"]').click()
+ await page.locator('.cv-dialog textarea').fill('flowchart LR\nA[New] --> B[End]')
+ await page.locator('.cv-dialog').get_by_text('Valid',exact=True).wait_for(timeout=35000)
+ await page.get_by_role('button',name='Simpan source').click()
+ await page.wait_for_function("document.querySelector('.cv-status')?.textContent.includes('Tersinkron')")
+ assert sent and sent[-1]['changes'][0]['fields']['code'].startswith('flowchart LR')
+ await page.get_by_role('button',name='Tutup',exact=True).click()
+ await page.locator('[data-cv="fullscreen"]').click()
+ assert await page.locator('.cv-fullscreen').count()==1
+ await page.locator('[data-cv="fullscreen"]').click()
+ await page.locator('[data-cv="minimap"]').click()
+ assert await page.locator('.cv-minimap').is_visible()
+ assert reports,'expected actual Mermaid render report'
+ assert not errors,errors
+ await ctx.close();print('PASS real Canvas browser',width,height)
+async def main():
+ proc=subprocess.Popen(['node','scripts/dev.mjs'],cwd=ROOT,env={**os.environ,'PORT':'3097'})
+ try:
+  async with async_playwright() as p:
+   browser=await p.chromium.launch(headless=True,args=['--no-sandbox'])
+   for width,height in [(1366,900),(390,844),(320,568)]: await scenario(browser,width,height)
+   await browser.close()
+ finally:proc.terminate();proc.wait(timeout=10)
+if __name__=='__main__': asyncio.run(main())
