@@ -2,6 +2,8 @@
 
 Back up the existing D1 and retain the same R2 bindings. Apply **only** `migrations/0008_batch_quiz.sql` to an existing v0.12 deployment, then deploy the v0.13 Worker and static UI. Refresh the MCP registry and verify `get_capabilities.version` and the new quiz tools. Existing flashcard decks/reviews and public share links stay in their original tables. Read [BATCH_QUIZ_v0.13.md](BATCH_QUIZ_v0.13.md) for rollback, security and acceptance requirements. Source release ≠ production deployment.
 
+Untuk ChatGPT Sites, jalankan `npm run build`, lalu kemas `.openai/hosting.json` dan direktori `dist/` dari root proyek. Pertahankan path `dist/server/index.js` dan `dist/.openai/drizzle/` di dalam arsip agar Worker dan migrasi D1 ikut dipublikasikan. Setelah deploy, cek keberadaan empat tabel Quiz di binding `DB`.
+
 # v0.11 deployment addendum
 
 Upgrade Worker, `public/`, `shared/mediaPolicy.js`, and the MCP registry together. Keep current trusted Site identity proxy, D1 and R2 bindings; run no new SQL migration for this release. Verify `get_capabilities().version === "0.11.0"`, and that `get_card_media_status` exists among `tools/list`. See [the full v0.11 acceptance checklist](OPTIONAL_VISUAL_CARDS_v0.11.md).
