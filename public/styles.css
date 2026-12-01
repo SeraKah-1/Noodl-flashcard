@@ -286,3 +286,7 @@ html[data-reduced-motion="true"] body.in-player .deep-page-body.deep-enter-next,
 .quiz-confidence small{font-size:10px;font-weight:550;color:#9b93a9}
 .quiz-confidence-btn{border-radius:99px;padding:7px 11px;font-size:11px;color:#766892;border:1px solid #e5dff0;background:#fff}
 .quiz-confidence-btn.selected{background:#eee8fc;border-color:#9b86dc;color:var(--violet-dark);font-weight:800}
+
+.quiz-clue { margin: 1rem 0; }
+.quiz-clue summary { cursor: pointer; color: var(--violet); font-weight: 700; }
+.quiz-clue p { overflow-wrap: anywhere; }

@@ -67,3 +67,16 @@ test('optional illustration lost after authoring does not block a text-answerabl
  assert.equal(a.questions.length,1);
  assert.equal(a.questions[0].requiresImage,false);
 });
+
+test('attempts retain authored clues and allow questions without a clue', async () => {
+ const env = envFixture();
+ const questions = [{...q(), clue: ' Compare the options. '}, q('Second')];
+ const {quizId} = await callTool('create_quiz_set', env, 'alice', {title:'Hints', questions});
+ const attempt = await callTool('app_start_quiz_attempt', env, 'alice', {quizId, shuffleQuestions:false});
+ assert.equal(attempt.questions[0].clue, 'Compare the options.');
+ assert.equal(attempt.questions[1].clue, undefined);
+ await callTool('update_quiz_set', env, 'alice', {quizId, expectedRevision:1, questions:[q()]});
+ const resumed = await callTool('app_get_quiz_attempt', env, 'alice', {attemptId:attempt.attemptId});
+ assert.equal(resumed.questions[0].clue, 'Compare the options.');
+ assert.equal(resumed.questions[0].correctOptionId, undefined);
+});
