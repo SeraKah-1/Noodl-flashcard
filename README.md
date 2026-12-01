@@ -1,6 +1,6 @@
 # Noodl Flashcards
 
-Noodl Flashcards adalah aplikasi flashcard untuk menyimpan dan meninjau kartu yang dibuat bersama ChatGPT. Versi kode ini adalah **v0.13.0**. Aplikasi mendukung deck dan folder, review dengan timer dan riwayat, kartu teks, Deep Cards, serta gambar opsional di sisi depan dan belakang kartu. Menu Quiz punya bank soal, folder, dan riwayat percobaan sendiri.
+Noodl Flashcards adalah aplikasi flashcard untuk menyimpan dan meninjau kartu yang dibuat bersama ChatGPT. Versi kode ini adalah **v0.13.1**. Aplikasi mendukung deck dan folder, review dengan timer dan riwayat, kartu teks, Deep Cards, serta gambar opsional di sisi depan dan belakang kartu. Menu Quiz punya bank soal, folder, dan riwayat percobaan sendiri.
 
 - **Repo GitHub** · [SeraKah-1/Noodl-flashcard](https://github.com/SeraKah-1/Noodl-flashcard)
 - **Aplikasi di ChatGPT Sites** · [Noodl Flashcards](https://noodl-flashcards.sire-e.chatgpt.site)
@@ -30,6 +30,10 @@ npm run build
 ```
 
 ## Catatan rilis
+
+### Noodl Flashcards v0.13.1 — Batch Scroll Quiz
+
+Batch Quiz now displays 10, 20 (default), or 50 questions per scrollable page, with quick jump, next-unanswered, revision-safe queued saves and unchanged private quiz history. Flashcard review and sharing remain separate. See [release guide](docs/BATCH_SCROLL_QUIZ_v0.13.1.md). Optional per-question clues from the December 1 GitHub update are retained.
 
 ### v0.13 — Batch Quiz & Quiz History
 

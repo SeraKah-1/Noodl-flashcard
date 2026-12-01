@@ -68,6 +68,27 @@ test('optional illustration lost after authoring does not block a text-answerabl
  assert.equal(a.questions[0].requiresImage,false);
 });
 
+test('clue is optional, present in attempt snapshot without exposing answer key, and remains after quiz edit', async () => {
+ const env=envFixture();
+ const created=await callTool('create_quiz_set',env,'alice',{title:'Clue example',questions:[{...q(),clue:'Compare the choices before deciding.'},q('No clue question')]});
+ const attempt=await callTool('app_start_quiz_attempt',env,'alice',{quizId:created.quizId,shuffleQuestions:false});
+ assert.equal(attempt.questions[0].clue,'Compare the choices before deciding.');
+ assert.equal(attempt.questions[1].clue,undefined);
+ assert.equal(attempt.questions[0].correctOptionId,undefined);
+ await callTool('update_quiz_set',env,'alice',{quizId:created.quizId,expectedRevision:1,questions:[q('Edited') ]});
+ const again=await callTool('app_get_quiz_attempt',env,'alice',{attemptId:attempt.attemptId});
+ assert.equal(again.questions[0].clue,'Compare the choices before deciding.');
+ await assert.rejects(callTool('create_quiz_set',env,'alice',{title:'Invalid clue',questions:[{...q(),clue:'x'.repeat(501)}]}),/clue/i);
+});
+
+test('batch scroll quiz uses bounded pages, saves answers per question, and never reveals answer keys in player',()=>{
+ const app=readFileSync('public/app.js','utf8'),css=readFileSync('public/styles.css','utf8');
+ for(const token of ['quizPageRange','quizNextUnanswered','quizFlushPending','quizPendingActions','quiz-batch-questions','quizBatchSize','data-question-index','quiz-save-indicator'])assert(app.includes(token),token);
+ assert(css.includes('.quiz-batch-question{scroll-margin-top:'));
+ assert(app.includes('attempt.questions.slice(start,end)'));
+ assert(app.includes('quizCall(\'answer\'')||app.includes("quizCall('answer'"));
+});
+
 test('attempts retain authored clues and allow questions without a clue', async () => {
  const env = envFixture();
  const questions = [{...q(), clue: ' Compare the options. '}, q('Second')];

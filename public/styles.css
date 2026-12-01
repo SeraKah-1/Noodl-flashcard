@@ -287,6 +287,27 @@ html[data-reduced-motion="true"] body.in-player .deep-page-body.deep-enter-next,
 .quiz-confidence-btn{border-radius:99px;padding:7px 11px;font-size:11px;color:#766892;border:1px solid #e5dff0;background:#fff}
 .quiz-confidence-btn.selected{background:#eee8fc;border-color:#9b86dc;color:var(--violet-dark);font-weight:800}
 
-.quiz-clue { margin: 1rem 0; }
-.quiz-clue summary { cursor: pointer; color: var(--violet); font-weight: 700; }
-.quiz-clue p { overflow-wrap: anywhere; }
+
+/* v0.13.1 — Batch Scroll Quiz: several questions per page, no change to quiz grading. */
+.quiz-batch-page {max-width:850px;padding-bottom:max(120px,env(safe-area-inset-bottom));}
+.quiz-batch-toolbar {display:flex;align-items:center;flex-wrap:wrap;gap:9px 14px;position:sticky;top:7px;z-index:12;background:#f9f7ffed;border:1px solid #e4dcf5;border-radius:18px;padding:12px 15px;margin:15px 0;box-shadow:0 10px 24px #503d8215;backdrop-filter:blur(12px)}
+.quiz-batch-toolbar label{font:750 12px 'Outfit',sans-serif;color:#5c4c82;display:flex;align-items:center;gap:9px}
+.quiz-batch-toolbar select{background:white;border:1px solid #d8cdec;border-radius:9px;padding:8px 7px;color:#5543ae;max-width:130px}
+.quiz-batch-toolbar strong{font-size:12px;color:#76689d}
+.quiz-batch-toolbar .button{font-size:11px;min-height:34px;padding:6px 10px}
+.quiz-save-indicator{font-size:11px;font-weight:650;color:#75698d;margin-left:auto}
+.quiz-index-drawer {background:#ffffffd9;border:1px solid #e8e0f2;border-radius:16px;padding:11px 15px;margin-bottom:10px}
+.quiz-index-drawer summary{font-size:12px;color:var(--violet-dark);font-weight:800;cursor:pointer}
+.quiz-index-drawer .quiz-numbers{margin:12px 0 4px;max-height:185px;overflow-y:auto}
+.quiz-batch-questions{display:grid;gap:14px}
+.quiz-batch-question{width:100%;margin:0;scroll-margin-top:105px;}
+.quiz-batch-question .quiz-stem{font-size:clamp(17px,2.4vw,22px);margin:19px 0}
+.quiz-batch-question .quiz-option{padding:12px 15px;font-size:14px}
+.quiz-batch-question .quiz-confidence{margin-top:14px;padding-top:12px}
+.quiz-clue{margin:14px 0;background:#f7f4ff;border-radius:12px;padding:10px 12px;color:#68569a}
+.quiz-clue summary{font-size:12px;font-weight:800;cursor:pointer}
+.quiz-clue p{font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 2px}
+.quiz-batch-page .quiz-player-controls{margin-top:22px}
+@media(max-width:520px){.quiz-batch-toolbar{top:4px;padding:10px;gap:7px}.quiz-batch-toolbar .button{font-size:10px;padding:6px 8px}.quiz-batch-question{scroll-margin-top:118px}.quiz-save-indicator{width:100%;margin-left:0}.quiz-batch-questions{gap:10px}.quiz-batch-question .quiz-stem{font-size:18px}.quiz-batch-question .quiz-option{font-size:13px}}
+
+.quiz-batch-toolbar [hidden]{display:none!important}
