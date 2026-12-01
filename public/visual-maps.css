@@ -32,3 +32,4 @@
 .vm-camera button{background:white;color:#382b51;padding:8px 12px;border:1px solid #ccc;border-radius:8px}
 .vm-plane .node{cursor:pointer}.vm-plane .vm-picked rect{stroke:#56389c!important;stroke-width:3px!important}
 .vm-reader:has(.vm-plane) .vm-zoom{display:none}
+.vm-plane{inset:0}.vm-plane>svg{display:block;touch-action:none}.vm-plane g[data-vm="select"]:focus{outline:2px solid #56389c}

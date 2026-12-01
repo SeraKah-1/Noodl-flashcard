@@ -300,6 +300,12 @@ Buat deck dengan `procedureStep` pada setiap kartu. Player otomatis mengenali ti
 
 ### Visual Maps dan Batch Quiz
 
-Visual Maps memakai Mermaid yang disertakan dalam aplikasi. Agent tetap membuat konsep dan relasi melalui `create_visual_map` dan `patch_visual_map`. Viewer mengubah data tersebut menjadi diagram SVG. Geser ruang kosong untuk menjelajah ke segala arah, pilih konsep untuk membaca detail, dan tekan **Pas peta** untuk kembali melihat seluruh diagram. Implementasi viewer ada di `public/mermaidViewer.js`.
+Visual Maps memakai Mermaid yang disertakan dalam aplikasi. Agent tetap membuat konsep dan relasi melalui `create_visual_map` dan `patch_visual_map`. Viewer mengubah data tersebut menjadi diagram SVG. Geser ruang kosong untuk menjelajah ke segala arah, pilih konsep untuk membaca detail, dan tekan tombol reset pada viewer untuk kembali melihat seluruh diagram. Implementasi viewer ada di `public/mermaidViewer.js`.
 
 Untuk integrasi Batch Quiz, `app_save_quiz_answers` menerima 1–20 perubahan dengan `attemptId`, `expectedRevision`, dan `operationId`. Saat respons terputus, kirim ulang operasi dengan ID dan isi yang sama. Gunakan revisi dari respons untuk simpan berikutnya. Ambil pembahasan secara bertahap lewat `get_quiz_attempt_analysis` dengan `offset` dan `limit`. Migrasi penyimpanan per soal ada di `migrations/0010_quiz_items.sql`.
+
+#### Menempatkan diagram lewat ChatGPT
+
+Viewer menggunakan Mermaid dan kontrol `svg-pan-zoom` yang digunakan Mermaid Live Editor. ChatGPT dapat membuat node berisi diagram Mermaid asli, misalnya `{"id":"alur","label":"Alur","mermaid":"sequenceDiagram\nA->>B: Kirim","position":{"x":-800,"y":250}}`. Gunakan `layout:"flowchart"` untuk papan yang berisi beberapa diagram independen. Koordinat menunjukkan pusat node atau diagram dalam satuan SVG. Mermaid menyusun elemen internal setiap blok. Untuk mengatur setiap konsep secara terpisah, gunakan node terpisah dan `edges`.
+
+Untuk memindahkan diagram, gunakan `patch_visual_map` dengan revisi terbaru dan `changes:[{"op":"update_node","nodeId":"alur","fields":{"position":{"x":1000,"y":-400}}}]`. Kirim `position:null` untuk kembali ke tata letak otomatis. Untuk peta besar, tambah konsep dalam beberapa patch sesuai kapasitas permintaan MCP.

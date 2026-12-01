@@ -19,9 +19,9 @@ This is the implementation of `docs/VISUAL_MAPS_PLAN_v0.15.md` in GitHub. This s
 
 `migrations/0009_visual_maps.sql` creates `visual_maps` and `visual_map_folders` only. Existing tables, deck cards, quizzes, review histories, and deck sharing are untouched. Back up the **same** D1 and retain the **same** R2 bucket. Apply the migration **once** before releasing code. Do not run or reset the complete migrations directory against populated production.
 
-Map content is JSON with stable node IDs and explicit connections. Limits: 60 nodes, 100 edges, depth four, 128 KiB map JSON; create child maps instead of building giant hairballs. Node fields: `id`, `parentId?`, `label`, `summary?`, `detail?`, `source?`, `imageAssetId?`, `imageRequirement?`, `childMapId?`. Three layouts: mindmap, flowchart, comparison. The validator requires an existing referenced owner image **when an imageAssetId is supplied**; if none is supplied, the map remains valid. `required_for_node` without an image is allowed as an incomplete draft, not a global error.
+Map content is JSON with stable node IDs and explicit connections. Node and edge counts, hierarchy depth and document size have no map-level cap. Migration 0011 stores large documents in parts. Node fields: `id`, `parentId?`, `label`, `summary?`, `detail?`, `source?`, `imageAssetId?`, `imageRequirement?`, `childMapId?`. Three layouts: mindmap, flowchart, comparison. The validator requires an existing referenced owner image **when an imageAssetId is supplied**; if none is supplied, the map remains valid. `required_for_node` without an image is allowed as an incomplete draft, not a global error.
 
-All UI text, link labels, summaries and source labels are HTML-escaped. No model-provided SVG, HTML, JavaScript or arbitrary Mermaid markup is executed. The renderer is controlled by application code.
+All UI text, link labels, summaries and source labels are HTML-escaped. No model-provided JavaScript is executed. Native Mermaid source is rendered as an isolated SVG image. The renderer is controlled by application code.
 
 ## MCP contract
 

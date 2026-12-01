@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {callTool,TOOLS} from '../worker/index.js';
 import {visualMapLibrary,visualMapReader} from '../public/visualMapsView.js';
-const M=['0001.sql','0002_visual_validation.sql','0003_chunked_media_upload.sql','0004_folders.sql','0005_deep_cards.sql','0006_retire_media_approval.sql','0007_deck_shares.sql','0008_batch_quiz.sql','0009_visual_maps.sql','0010_quiz_items.sql'];
+const M=['0001.sql','0002_visual_validation.sql','0003_chunked_media_upload.sql','0004_folders.sql','0005_deep_cards.sql','0006_retire_media_approval.sql','0007_deck_shares.sql','0008_batch_quiz.sql','0009_visual_maps.sql','0010_quiz_items.sql','0011_map_parts.sql'];
 function fixture(){const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');for(const name of M)sqlite.exec(readFileSync('migrations/'+name,'utf8'));
  const DB={prepare(sql){return {bind(...args){return {sql,args,first:async()=>sqlite.prepare(sql).get(...args),all:async()=>({results:sqlite.prepare(sql).all(...args)}),run:async()=>({meta:{changes:sqlite.prepare(sql).run(...args).changes}})}}}},async batch(st){sqlite.exec('BEGIN');try{const results=st.map(p=>({meta:{changes:sqlite.prepare(p.sql).run(...p.args).changes}}));sqlite.exec('COMMIT');return results;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};return {DB,sqlite};}
 const nodes=()=>[{id:'root',label:'Topic',summary:'Overview'},{id:'cause',label:'Cause',parentId:'root',summary:'Mechanism'},{id:'sign',label:'Sign',parentId:'root',summary:'Symptoms'}];
@@ -27,7 +27,7 @@ test('patching a node preserves others and rejects stale revisions atomically',a
 
 test('same operation ID with a different payload is rejected, not silently reused',async()=>{const env=fixture();const a=await call(env,'create_visual_map',args('same'));assert.deepEqual(await call(env,'create_visual_map',args('same')),a);await assert.rejects(call(env,'create_visual_map',{...args('same'),title:'Other title'}),/reused/i);assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS n FROM visual_maps').get().n,1);});
 
-test('remove requires explicit cascade and retains hierarchy/edges on failure',async()=>{const env=fixture();const a=await call(env,'create_visual_map',args());await assert.rejects(call(env,'patch_visual_map',{mapId:a.mapId,operationId:'no-cascade',expectedRevision:1,changes:[{op:'remove_node',nodeId:'root'}]}),/explicit cascade/i);assert.equal((await call(env,'get_visual_map',{mapId:a.mapId})).revision,1);await assert.rejects(call(env,'patch_visual_map',{mapId:a.mapId,operationId:'cascade-root',expectedRevision:1,changes:[{op:'remove_node',nodeId:'root',cascade:true}]}),/1\.\.60 nodes/);assert.equal((await call(env,'get_visual_map',{mapId:a.mapId})).nodes.length,3);});
+test('remove requires explicit cascade and retains hierarchy/edges on failure',async()=>{const env=fixture();const a=await call(env,'create_visual_map',args());await assert.rejects(call(env,'patch_visual_map',{mapId:a.mapId,operationId:'no-cascade',expectedRevision:1,changes:[{op:'remove_node',nodeId:'root'}]}),/explicit cascade/i);assert.equal((await call(env,'get_visual_map',{mapId:a.mapId})).revision,1);await assert.rejects(call(env,'patch_visual_map',{mapId:a.mapId,operationId:'cascade-root',expectedRevision:1,changes:[{op:'remove_node',nodeId:'root',cascade:true}]}),/at least one node/);assert.equal((await call(env,'get_visual_map',{mapId:a.mapId})).nodes.length,3);});
 
 test('folder hierarchy is separate and validated, snapshots expose only owner data',async()=>{const env=fixture();const folder=await call(env,'create_visual_map_folder',{operationId:crypto.randomUUID(),name:'Respirasi'});const nested=await call(env,'create_visual_map_folder',{operationId:crypto.randomUUID(),name:'Asma',parentId:folder.folderId});const p=await call(env,'create_visual_map',{...args('foldered'),folderId:nested.folderId});assert.equal((await call(env,'get_visual_map',{mapId:p.mapId})).folderId,nested.folderId);assert.equal((await call(env,'list_visual_map_folders')).folders.length,2);await assert.rejects(call(env,'create_visual_map_folder',{operationId:crypto.randomUUID(),name:'Asma',parentId:folder.folderId}),/already exists/);await assert.rejects(call(env,'create_visual_map',{...args('not-owned'),folderId:nested.folderId},'bob'),/not found/);assert.equal((await call(env,'app_visual_map_snapshot',{},'bob')).visualMaps.length,0);assert.equal((await call(env,'app_snapshot',{})).visualMaps.length,1);});
 
@@ -64,3 +64,16 @@ test('Visual Map folder create is idempotent and rejects altered operation IDs',
 
 
 test('a missing image required only for one node is visibly marked without harming plain nodes',()=>{const map={id:'draft',title:'Image-dependent area',layout:'comparison',nodes:[{id:'root',label:'Topic'},{id:'image',label:'Identify structure',parentId:'root',imageRequirement:'required_for_node'},{id:'text',label:'Text concept',parentId:'root',imageRequirement:'none'}],edges:[]};const image=visualMapReader(map,{mode:'learn',selectedId:'image'});assert(image.includes('Gambar inti simpul ini belum tersedia'));const text=visualMapReader(map,{mode:'learn',selectedId:'text'});assert(!text.includes('Gambar inti simpul ini belum tersedia'));});
+
+test('large canvas accepts deep graphs, native Mermaid and coordinate updates across storage parts',async()=>{
+ const env=fixture(),nodes=Array.from({length:160},(_,i)=>({id:'n'+i,label:'Node '+i,detail:'🌎'.repeat(650),parentId:i?'n'+(i-1):null}));
+ nodes[0].mermaid='sequenceDiagram\n A->>B: Kirim';
+ const edges=nodes.slice(1).map(n=>({from:'n0',to:n.id}));
+ const created=await call(env,'create_visual_map',{...args(),nodes,edges});
+ const mapId=created.mapId,changes=nodes.map((n,i)=>({op:'update_node',nodeId:n.id,fields:{position:{x:-i*500,y:i*800}}}));
+ await call(env,'patch_visual_map',{mapId,expectedRevision:1,operationId:'move',changes});
+ const saved=await call(env,'get_visual_map',{mapId});assert.equal(saved.nodes.length,160);assert.equal(saved.nodes[0].mermaid,nodes[0].mermaid);assert.deepEqual(saved.nodes[159].position,{x:-79500,y:127200});assert.equal(saved.nodes[159].detail,nodes[159].detail);
+ assert.equal((await call(env,'list_visual_maps')).maps[0].nodeCount,160);
+ await call(env,'patch_visual_map',{mapId,expectedRevision:2,operationId:'auto',changes:[{op:'update_node',nodeId:'n0',fields:{position:null,mermaid:null}}]});
+ const root=(await call(env,'get_visual_map',{mapId})).nodes[0];assert.equal(root.position,undefined);assert.equal(root.mermaid,undefined);
+});
