@@ -68,6 +68,19 @@ export async function updateQuizSet(env,owner,args){const quizId=text(args.quizI
  if(args.questions!==undefined){if(!Array.isArray(args.questions)||args.questions.length<1||args.questions.length>200)bad('Quiz requires 1..200 questions');questions=args.questions.map(validateQuestion);if(new Set(questions.map(q=>q.id)).size!==questions.length)bad('Duplicate question IDs');await validateQuestionMedia(env,owner,questions);}
  const at=timestamp(),db=env.DB;
  const statements=[atomicRevisionGuard(db,owner,'quiz_sets',quizId,expectedRevision,at),db.prepare('UPDATE quiz_sets SET title=?,description=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND revision=? AND deleted_at IS NULL').bind(title,description,at,quizId,owner,expectedRevision)];
+ if(args.questionOrder !== undefined){
+  const ids = args.questionOrder;
+  const known = new Set(existing.questions.map(question => question.id));
+  if(args.questions !== undefined || !Array.isArray(ids) || ids.length !== known.size ||
+     new Set(ids).size !== known.size || !ids.every(id => known.has(id))){
+   bad('questionOrder must contain each existing question ID exactly once and be supplied without questions');
+  }
+  // Temporary negative positions avoid collisions with the unique quiz/position index.
+  statements.push(db.prepare('UPDATE quiz_questions SET position=-position-1 WHERE quiz_id=? AND owner_id=?').bind(quizId,owner));
+  ids.forEach((id,position) => statements.push(db.prepare(
+   "UPDATE quiz_questions SET position=?,content_json=json_set(content_json,'$.position',?),updated_at=? WHERE quiz_id=? AND owner_id=? AND id=?"
+  ).bind(position,position,at,quizId,owner,id)));
+ }
  if(args.questions!==undefined){statements.push(db.prepare('DELETE FROM quiz_questions WHERE quiz_id=? AND owner_id=?').bind(quizId,owner));for(const q of questions)statements.push(db.prepare('INSERT INTO quiz_questions(id,owner_id,quiz_id,position,content_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').bind(q.id,owner,quizId,q.position,JSON.stringify(q),at,at));}
  let result;try{result=await db.batch(statements);}catch(e){if(isGuardFailure(e))bad('Quiz revision changed',409);throw e;}if(!result[1].meta?.changes)bad('Quiz revision changed',409);return {quizId,revision:expectedRevision+1,questionCount:questions.length,previousAttemptsUnchanged:true};}
 export async function quizSnapshot(env,owner){return {quizSets:await listQuizSets(env,owner),quizFolders:await listQuizFolders(env,owner),quizAttempts:await listQuizAttempts(env,owner,{limit:30})};}
@@ -80,11 +93,18 @@ export async function startQuizAttempt(env,owner,args){const operationId=args.op
  const quiz=await getQuizSet(env,owner,{quizId:args.quizId}),id=uid(),at=timestamp();let questions=quiz.questions;
  // Optional illustrations may vanish after quiz creation; keep text-only questions usable.
  for(const q of questions.filter(x=>x.requiresImage))await verifyRequiredQuizImage(env,owner,q);
- if(args.shuffleQuestions!==false)questions=shuffle(questions);questions=questions.map(q=>({...q,options:args.shuffleOptions===false?q.options:shuffle(q.options)}));
+ if(args.shuffleQuestions===true)questions=shuffle(questions);questions=questions.map(q=>({...q,options:args.shuffleOptions===false?q.options:shuffle(q.options)}));
  const receipt={attemptId:id,quizId:quiz.id,quizTitle:quiz.title,revision:1,status:'in_progress',questions:questions.map(sanitized),answers:{},startedAt:at};const st=env.DB.prepare("INSERT INTO quiz_attempts(id,owner_id,quiz_id,quiz_title,quiz_revision,status,snapshot_json,answers_json,started_at) VALUES(?,?,?,?,?,'in_progress',?,?,?)").bind(id,owner,quiz.id,quiz.title,quiz.revision,JSON.stringify(questions),'{}',at);
  try{if(operationId)await env.DB.batch([env.DB.prepare('INSERT INTO operations(owner_id,id,result_json,nonce,created_at) VALUES(?,?,?,?,?)').bind(owner,operationId,JSON.stringify(receipt),uid(),at),st]);else await st.run();}catch(e){if(operationId){const old=await first(env.DB,'SELECT result_json FROM operations WHERE owner_id=? AND id=?',owner,operationId);if(old)return JSON.parse(old.result_json);}throw e;}return receipt;}
 export async function getQuizAttempt(env,owner,args){const row=await ownedAttempt(env,owner,text(args.attemptId,'attemptId',120));return {...attemptSummary(row),questions:row.status==='submitted'?JSON.parse(row.snapshot_json):JSON.parse(row.snapshot_json).map(sanitized),answers:JSON.parse(row.answers_json),...(row.status==='submitted'?{results:JSON.parse(row.result_json).items}:{})};}
-export async function answerQuizQuestion(env,owner,args){const row=await ownedAttempt(env,owner,text(args.attemptId,'attemptId',120));if(row.status!=='in_progress')bad('Submitted quiz cannot be modified',409);const revision=integer(args.expectedRevision,'expectedRevision',1,1e9);if(revision!==row.revision)bad('Attempt revision changed; reload your answers',409);
+export async function answerQuizQuestion(env,owner,args){const row=await ownedAttempt(env,owner,text(args.attemptId,'attemptId',120));if(row.status!=='in_progress')bad('Submitted quiz cannot be modified',409);const revision=integer(args.expectedRevision,'expectedRevision',1,1e9);if(revision!==row.revision){
+  const saved = JSON.parse(row.answers_json)[args.questionId];
+  if(row.revision === revision+1 && saved && saved.selectedOptionId === args.selectedOptionId &&
+     saved.flagged === args.flagged && saved.confidence === args.confidence){
+   return {attemptId:row.id,revision:row.revision,questionId:args.questionId,answer:saved};
+  }
+  bad('Attempt revision changed; reload your answers',409);
+ }
  const questions=JSON.parse(row.snapshot_json),question=questions.find(q=>q.id===args.questionId);if(!question)bad('Question does not belong to this attempt');if(question.requiresImage)await verifyRequiredQuizImage(env,owner,question);const selected=args.selectedOptionId===null||args.selectedOptionId===undefined?null:text(args.selectedOptionId,'selectedOptionId',24);if(selected&&!question.options.some(o=>o.id===selected))bad('Invalid answer option');
  const answers=JSON.parse(row.answers_json);const was=answers[question.id]??{};const confidence=args.confidence===undefined?was.confidence??null:args.confidence===null?null:integer(args.confidence,'confidence',1,3);answers[question.id]={selectedOptionId:selected,flagged:args.flagged===undefined?!!was.flagged:!!args.flagged,confidence,answeredAt:timestamp()};
  await changed(env.DB,"UPDATE quiz_attempts SET answers_json=?,revision=revision+1 WHERE id=? AND owner_id=? AND status='in_progress' AND revision=?",JSON.stringify(answers),row.id,owner,revision);return {attemptId:row.id,revision:revision+1,questionId:question.id,answer:answers[question.id]};}

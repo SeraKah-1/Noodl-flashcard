@@ -18,11 +18,10 @@ async def main():
   assert await page.locator('[data-quiz-action="retry-save"]').is_visible()
   assert await page.locator('[data-question-index="0"] .quiz-option.selected').count()==1
   assert await page.evaluate('window.__batchTestState.quizPendingActions.length')==1
-  await page.locator('[data-quiz-action="retry-save"]').click()
   await page.wait_for_function('window.__batchTestState.quizPendingActions.length===0')
   assert not await page.locator('[data-quiz-action="submit"]').is_disabled()
   assert '1 / 61 terjawab' in await page.locator('[data-quiz-counter]').inner_text()
   assert not errors,errors
-  print('PASS 390x844: transient backend failure blocks submit, preserves selection, retry saves exact answer')
+  print('PASS 390x844: transient backend failure blocks submit, preserves selection, automatic retry saves exact answer')
   await browser.close()
 if __name__=='__main__':asyncio.run(main())

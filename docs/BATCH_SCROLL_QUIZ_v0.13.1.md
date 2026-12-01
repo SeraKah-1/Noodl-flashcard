@@ -50,3 +50,7 @@ The browser script creates a **local demo attempt with 61 questions** and verifi
 5. Test a real authenticated 25+ question set: answer quickly, leave/resume, check selections from a second reload, then submit and inspect the exact recorded answer history.
 
 **Local tests are not proof of a live deployment.** This release contains no automatic background deploy, and the running ChatGPT site must be updated separately.
+
+## Ordering questions from ChatGPT
+
+Read `get_quiz_question_order({quizId})` for numbered previews, IDs and the revision. Call `update_quiz_set` with `quizId`, `expectedRevision` and `questionOrder` containing every existing question ID once in the desired sequence. New attempts use that sequence by default. Earlier attempts retain their snapshot.

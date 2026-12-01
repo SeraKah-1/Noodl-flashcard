@@ -101,3 +101,18 @@ test('attempts retain authored clues and allow questions without a clue', async 
  assert.equal(resumed.questions[0].clue, 'Compare the options.');
  assert.equal(resumed.questions[0].correctOptionId, undefined);
 });
+
+test('MCP can reorder existing questions for new sessions with revision protection', async () => {
+ const env=envFixture(), quiz=await set(env);
+ const original=quiz.questions.map(question=>question.id);
+ const reversed=[...original].reverse();
+ const args={quizId:quiz.id,expectedRevision:quiz.revision};
+ const previous=await callTool('app_start_quiz_attempt',env,'alice',{quizId:quiz.id});
+ await assert.rejects(callTool('update_quiz_set',env,'alice',{...args,questionOrder:[original[0],original[0]]}),/exactly once/);
+ await callTool('update_quiz_set',env,'alice',{...args,questionOrder:reversed});
+ await assert.rejects(callTool('update_quiz_set',env,'alice',{...args,questionOrder:original}),/revision/i);
+ const next=await callTool('app_start_quiz_attempt',env,'alice',{quizId:quiz.id});
+ assert.deepEqual(next.questions.map(q=>q.id),reversed);
+ const resumed=await callTool('app_get_quiz_attempt',env,'alice',{attemptId:previous.attemptId});
+ assert.deepEqual(resumed.questions.map(q=>q.id), original);
+});
