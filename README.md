@@ -1,3 +1,47 @@
+# Noodl Flashcards
+
+Noodl Flashcards adalah aplikasi flashcard untuk menyimpan dan meninjau kartu yang dibuat bersama ChatGPT. Versi kode ini adalah **v0.13.0**. Aplikasi mendukung deck dan folder, review dengan timer dan riwayat, kartu teks, Deep Cards, serta gambar opsional di sisi depan dan belakang kartu. Menu Quiz punya bank soal, folder, dan riwayat percobaan sendiri.
+
+- **Repo GitHub** · [SeraKah-1/Noodl-flashcard](https://github.com/SeraKah-1/Noodl-flashcard)
+- **Aplikasi di ChatGPT Sites** · [Noodl Flashcards](https://noodl-flashcards.sire-e.chatgpt.site)
+
+## Mulai di sini untuk agen AI
+
+| Jika tugasnya menyangkut | Baca dulu |
+| --- | --- |
+| UI belajar, navigasi deck, dan state review | [public/app.js](public/app.js), [public/index.html](public/index.html), [public/styles.css](public/styles.css) |
+| Aturan review dan kebijakan media bersama | [shared/logic.js](shared/logic.js), [shared/mediaPolicy.js](shared/mediaPolicy.js) |
+| API, autentikasi, dan alat MCP | [worker/index.js](worker/index.js), [docs/MCP_WORKFLOW.md](docs/MCP_WORKFLOW.md), [tests/mcp.test.mjs](tests/mcp.test.mjs) |
+| Gambar depan/belakang dan alur unggah | [Spesifikasi v0.11](docs/OPTIONAL_VISUAL_CARDS_v0.11.md), [contoh payload](examples/OPTIONAL_VISUAL_CARDS_v0.11.json), [alur Direct MCP Media](docs/DIRECT_MCP_MEDIA_v0.10.md) |
+| Bank soal, sesi Quiz, dan analisis jawaban | [worker/quizzes.js](worker/quizzes.js), [panduan v0.13](docs/BATCH_QUIZ_v0.13.md) |
+| Penyimpanan D1 dan R2 serta deployment | [migrations/](migrations/), [wrangler.jsonc.example](wrangler.jsonc.example), [panduan deployment](docs/DEPLOYMENT.md) |
+
+Gunakan kode dan pengujian versi saat ini untuk memeriksa perilaku aplikasi sebelum mengandalkan catatan rilis lama di bawah. Untuk tugas yang menyentuh data tersimpan, pertahankan kompatibilitas kartu teks dan deck OSCE yang sudah ada. Periksa akses ke aplikasi dan alat MCP secara terpisah dari akses ke repo GitHub.
+
+## Menjalankan dan memeriksa secara lokal
+
+Gunakan Node.js 22 atau lebih baru. Jalankan perintah dari root repo.
+
+```bash
+npm run dev
+npm run check
+npm test
+npm run build
+```
+
+## Catatan rilis
+
+### v0.13 — Batch Quiz & Quiz History
+
+A separate **Quiz** menu and Quiz-only folder library now coexist with the original Flashcards app, in the existing violet/cream design. ChatGPT can author and edit 1–100 multiple-choice questions in a bank, and read exactly which options the owner chose after quiz submission for later error discussion. The owner can resume a saved batch, flag questions, optionally mark confidence (Menebak/Ragu/Yakin), submit for server-side scoring, and reopen immutable attempt history. Single-best-answer questions require a rationale; images are optional unless the question explicitly depends on them. Flashcard SRS, cards, folders, media and sharing are unchanged.
+
+- **Migration:** apply only `migrations/0008_batch_quiz.sql` when upgrading an existing v0.12 D1. Keep the same D1 **and** R2; back up before upgrade.
+- **MCP:** `create_quiz_set`, `get_quiz_set`, `update_quiz_set`, `list_quiz_folders`, `list_quiz_attempts`, `get_quiz_attempt_analysis` and related folder tools. In-progress answer tools are **app-only**, with answer keys hidden in player payloads.
+- **Tests:** `npm run check && npm test`; `python scripts/smoke_batch_quiz_v013.py` runs Chromium against desktop and 2 mobile viewports.
+- **Full implementation, safety conditions and deployment:** [docs/BATCH_QUIZ_v0.13.md](docs/BATCH_QUIZ_v0.13.md).
+
+---
+
 # Noodl Flashcards v0.12 — Navigation & Live Cloud Sharing
 
 **Source release, not an automatic production deployment.** Added global Refresh and Back, Previous Card, browser-history navigation, and revocable live read-only cloud deck links. Text-only, OSCE, Deep Cards, image security, reviews and folders remain compatible. Recipients can open a shared deck without the owner's identity, view one card at a time, flip and refresh; they **cannot edit the deck or access private review history**.

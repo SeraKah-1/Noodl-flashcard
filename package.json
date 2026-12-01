@@ -1,14 +1,14 @@
 {
   "name": "noodl-flashcards",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "type": "module",
-  "description": "Noodl v0.12: in-app refresh/back/previous-card navigation and revocable live read-only cloud deck sharing.",
+  "description": "Noodl v0.13: separate batch multiple-choice quizzes with own folders, persistent attempts and ChatGPT error analysis.",
   "scripts": {
-    "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check public/app.js && node --check public/sw.js && node --check worker/index.js && node --check worker/sharing.js && node --check public/shared.js && node --check worker/folders.js && node --check worker/chunkedUpload.js && node --check worker/media.js && node --check worker/validation.js && node --check worker/visualValidation.js && node --check shared/logic.js && node --check shared/mediaPolicy.js && node --check public/shared/mediaPolicy.js"
+    "check": "node --check public/app.js && node --check public/sw.js && node --check worker/index.js && node --check worker/sharing.js && node --check worker/quizzes.js && node --check public/shared.js && node --check worker/folders.js && node --check worker/chunkedUpload.js && node --check worker/media.js && node --check worker/validation.js && node --check worker/visualValidation.js && node --check shared/logic.js && node --check shared/mediaPolicy.js && node --check public/shared/mediaPolicy.js",
+    "build": "node scripts/build.mjs"
   },
   "engines": {
     "node": ">=22"

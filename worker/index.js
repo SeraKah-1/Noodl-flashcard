@@ -1,8 +1,9 @@
+import {quizSnapshot,listQuizFolders,createQuizFolder,renameQuizFolder,moveQuizFolder,deleteQuizFolder,moveQuizSet,listQuizSets,getQuizSet,createQuizSet,updateQuizSet,startQuizAttempt,getQuizAttempt,answerQuizQuestion,submitQuizAttempt,listQuizAttempts,getQuizAttemptAnalysis} from './quizzes.js';
 import {mediaRequirementOf} from '../shared/mediaPolicy.js';
 import {createDeckShare,listDeckShares,revokeDeckShare,getSharedDeck,serveSharedImage} from './sharing.js';
 import {validateCard,validateDeckInput,validateReview,validateProvenance,validateVisualReview} from './validation.js';
 import {assertProcedureSequence} from '../shared/logic.js';
-import {cardVisualReadiness,storePendingImage,fetchAllowedImage,getOwnerMedia,mediaSummary,listOwnerMedia,serveOwnerMedia,readOwnerMediaChunk,rejectOwnerMedia,identifyImage,acceptPendingMediaIntegrity,readMediaForModel} from './media.js';
+import {assertAllApprovedMedia,cardVisualReadiness,storePendingImage,fetchAllowedImage,getOwnerMedia,mediaSummary,listOwnerMedia,serveOwnerMedia,readOwnerMediaChunk,rejectOwnerMedia,identifyImage,acceptPendingMediaIntegrity,readMediaForModel} from './media.js';
 import {replayReviews} from '../shared/logic.js';
 import {listFolders,requireFolder,createFolder,renameFolder,moveFolder,deleteFolder,moveDeckToFolder} from './folders.js';
 import {beginChunkedUpload,appendChunkedUpload,finishChunkedUpload,purgeExpiredUploads} from './chunkedUpload.js';
@@ -297,7 +298,7 @@ async function importMediaUrl(env,owner,args){
 async function snapshot(env,owner){
  const decks=await listDecks(env.DB,owner);
  const all=await Promise.all(decks.map(d=>deckWithCards(env.DB,owner,d.id)));
- return {ownerId:owner,decks:all,folders:await listFolders(env.DB,owner),reviews:await reviewHistory(env.DB,owner),media:await listOwnerMedia(env,owner),visualBindings:await listVisualCandidates(env,owner)};
+ return {ownerId:owner,decks:all,folders:await listFolders(env.DB,owner),reviews:await reviewHistory(env.DB,owner),media:await listOwnerMedia(env,owner),visualBindings:await listVisualCandidates(env,owner),...await quizSnapshot(env,owner)};
 }
 const schema={type:'string'},str=(description)=>({...schema,description});
 const tool=(name,description,properties={},required=[],options={})=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint:!!options.readOnly,destructiveHint:!!options.destructive,idempotentHint:options.idempotent!==false},_meta:{ui:{visibility:options.appOnly?['app']:['model','app'],...(options.opens?{resourceUri:'ui://noodl-flashcards/workspace'}:{})},}});
@@ -369,13 +370,47 @@ export const TOOLS=[
  tool('create_deck_share','Publish an explicitly selected owned deck as a revocable read-only HTTPS link. The link reveals all card content and referenced approved images to anyone who has it, but NEVER reviews, folders, or account identity. Replaces any existing link for that deck.',{deckId:schema,expiresDays:{type:'integer',minimum:1,maximum:90}},['deckId'],{idempotent:false}),
  tool('list_deck_shares','List owner-controlled share links and whether they are active; secret tokens are never returned again.',{},[],{readOnly:true}),
  tool('revoke_deck_share','Immediately invalidate a share link; existing cards and reviews remain intact.',{shareId:schema},['shareId']),
+ tool('list_quiz_sets','List multiple-choice quiz banks only; flashcard decks remain separate.',{},[],{readOnly:true}),
+ tool('get_quiz_set','Read the complete owner quiz including correct answer, explanations and source pages to discuss or revise questions. Never expose keys to the in-progress quiz player.',{quizId:schema},['quizId'],{readOnly:true}),
+ tool('create_quiz_set','Create an independent batch multiple-choice quiz (1..100 questions). Each question: stem, options [{id:A,text:...},...], correctOptionId, explanation, optional distractorExplanations, tags, source {document,page}, optional imageAssetId. Single-best-answer only. Use plausible distractors; never invent source citations.',{...op,title:schema,description:schema,folderId:{type:['string','null']},questions:{type:'array',minItems:1,maxItems:100,items:{type:'object',properties:{stem:{type:'string'},options:{type:'array',items:{type:'object',properties:{id:{type:'string'},text:{type:'string'}},required:['id','text']}},correctOptionId:{type:'string'},explanation:{type:'string'},distractorExplanations:{type:'object'},tags:{type:'array',items:{type:'string'}},source:{type:'object',properties:{document:{type:'string'},page:{type:'integer',minimum:1}},required:['document'],additionalProperties:false},imageAssetId:{type:['string','null']},requiresImage:{type:'boolean',description:'OPTIONAL. True only if this question cannot be answered without the image. Omit/false for all text-only questions and merely illustrative images.'}},required:['stem','options','correctOptionId','explanation'],additionalProperties:true}}},['operationId','title','questions']),
+ tool('update_quiz_set','Update quiz title and/or questions with optimistic quiz revision. Existing submitted attempt snapshots and scores never change.',{quizId:schema,expectedRevision:{type:'integer',minimum:1},title:schema,description:schema,questions:{type:'array',minItems:1,maxItems:200,items:{type:'object',additionalProperties:true}}},['quizId','expectedRevision']),
+ tool('list_quiz_folders','List folders belonging ONLY to the Quiz library.',{},[],{readOnly:true}),
+ tool('create_quiz_folder','Create a folder in the Quiz library, never the flashcard library.',{name:schema,parentId:{type:['string','null']}},['name']),
+ tool('rename_quiz_folder','Rename a Quiz-only folder.',{folderId:schema,expectedRevision:{type:'integer',minimum:1},name:schema},['folderId','expectedRevision','name']),
+ tool('move_quiz_folder','Move a Quiz folder; protects nesting and cycles.',{folderId:schema,expectedRevision:{type:'integer',minimum:1},parentId:{type:['string','null']}},['folderId','expectedRevision']),
+ tool('delete_quiz_folder','Remove only the Quiz folder shell and reparent its contents; preserve attempts and flashcards.',{folderId:schema,expectedRevision:{type:'integer',minimum:1}},['folderId','expectedRevision'],{destructive:true}),
+ tool('move_quiz_to_folder','Move a quiz bank to a Quiz-only folder.',{quizId:schema,expectedRevision:{type:'integer',minimum:1},folderId:{type:['string','null']}},['quizId','expectedRevision']),
+ tool('list_quiz_attempts','Read owner quiz execution history, scores and unfinished sessions. Does not expose other accounts.',{quizId:schema,limit:{type:'integer',minimum:1,maximum:200},offset:{type:'integer',minimum:0}},[],{readOnly:true}),
+ tool('get_quiz_attempt_analysis','Analyze an ALREADY SUBMITTED attempt: actual selected answer, correct option, explanation and per-question errors. Can filter onlyMistakes. Question text and keys are frozen from that attempt.',{attemptId:schema,onlyMistakes:{type:'boolean'}},['attemptId'],{readOnly:true}),
+ tool('app_start_quiz_attempt','Start a quiz from the UI; returns questions WITHOUT answer keys. Server freezes a snapshot.',{quizId:schema,operationId:schema,shuffleQuestions:{type:'boolean'},shuffleOptions:{type:'boolean'}},['quizId','operationId'],{appOnly:true}),
+ tool('app_get_quiz_attempt','Read one owner attempt; hides answer keys while in progress.',{attemptId:schema},['attemptId'],{readOnly:true,appOnly:true}),
+ tool('app_answer_quiz_question','Save one answer/flag/confidence with optimistic revision; do not expose answer key.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1},questionId:schema,selectedOptionId:{type:['string','null']},flagged:{type:'boolean'},confidence:{type:['integer','null'],minimum:1,maximum:3}},['attemptId','expectedRevision','questionId'],{appOnly:true}),
+ tool('app_submit_quiz_attempt','Lock quiz answers and calculate score server-side.',{attemptId:schema,expectedRevision:{type:'integer',minimum:1}},['attemptId','expectedRevision'],{appOnly:true}),
+ tool('app_quiz_snapshot','Refresh Quiz-only banks, folders, and attempt summaries.',{},[],{readOnly:true,appOnly:true}),
  tool('app_snapshot','Embedded UI reads private decks and review events.',{},[],{readOnly:true,appOnly:true}),
  tool('app_reject_media','Embedded UI rejects/quarantines a bad image; removes object storage bytes.',{mediaId:schema},['mediaId'],{appOnly:true,destructive:true})
 ];
 export async function callTool(name,env,owner,args={}){
  switch(name){
-  case 'get_capabilities':return {version:'0.12.0',procedureDecks:{ordered:true,cardLevelSource:true,untimed:true,unhintedSequenceRecall:true,separateQuizEngine:false},folders:{nested:true,maximumDepth:6,safeDelete:true,mcpTools:true},layeredCards:{fullScroll:true,explanationSections:true,readerPanel:true,legacyBackPreserved:true},deepCards:{backPages:true,maximumExtraPages:12,backSwipeNavigates:true,visualValidationPerPage:true},mcpContentEditing:{getCard:true,paginatedDeck:true,search:true,patch:true,revisionGuarded:true},content:'flashcards only',aiProviderCalls:false,imageTypes:['image/png','image/jpeg','image/webp'],maxImageBytes:4_000_000,mediaApproval:'none_automated_integrity_and_two_model_reports',sharing:{liveReadOnlyLinks:true,revocable:true,expiryDaysMax:90,privateReviews:true},visualCards:{imagesOptional:true,frontAndBack:true,requiredForQuestionExplicit:true,reviewBlockedWhenMissing:true,zoomPan:true},mediaIngest:'direct_mcp_bytes_or_chunks',requiresHostTransferredFileId:false,manualApprovalRequired:false,chunkBytes:98304,preRevealSwipe:true,timerSeconds:20,clueSeconds:[5,10,15],decks:true};
+  case 'get_capabilities':return {version:'0.13.0',procedureDecks:{ordered:true,cardLevelSource:true,untimed:true,unhintedSequenceRecall:true,separateQuizEngine:true},folders:{nested:true,maximumDepth:6,safeDelete:true,mcpTools:true},layeredCards:{fullScroll:true,explanationSections:true,readerPanel:true,legacyBackPreserved:true},deepCards:{backPages:true,maximumExtraPages:12,backSwipeNavigates:true,visualValidationPerPage:true},mcpContentEditing:{getCard:true,paginatedDeck:true,search:true,patch:true,revisionGuarded:true},quiz:{singleBestAnswer:true,separateFolders:true,serverGraded:true,immutableAttemptSnapshots:true,mcpErrorAnalysis:true},content:'flashcards plus batch quiz',aiProviderCalls:false,imageTypes:['image/png','image/jpeg','image/webp'],maxImageBytes:4_000_000,mediaApproval:'none_automated_integrity_and_two_model_reports',sharing:{liveReadOnlyLinks:true,revocable:true,expiryDaysMax:90,privateReviews:true},visualCards:{imagesOptional:true,frontAndBack:true,requiredForQuestionExplicit:true,reviewBlockedWhenMissing:true,zoomPan:true},mediaIngest:'direct_mcp_bytes_or_chunks',requiresHostTransferredFileId:false,manualApprovalRequired:false,chunkBytes:98304,preRevealSwipe:true,timerSeconds:20,clueSeconds:[5,10,15],decks:true};
   case 'list_decks':return {decks:await listDecks(env.DB,owner)};
+  case 'list_quiz_sets':return {quizSets:await listQuizSets(env,owner)};
+  case 'get_quiz_set':return await getQuizSet(env,owner,args);
+  case 'create_quiz_set':return await createQuizSet(env,owner,args);
+  case 'update_quiz_set':return await updateQuizSet(env,owner,args);
+  case 'list_quiz_folders':return {quizFolders:await listQuizFolders(env,owner)};
+  case 'create_quiz_folder':return await createQuizFolder(env,owner,args);
+  case 'rename_quiz_folder':return await renameQuizFolder(env,owner,args);
+  case 'move_quiz_folder':return await moveQuizFolder(env,owner,args);
+  case 'delete_quiz_folder':return await deleteQuizFolder(env,owner,args);
+  case 'move_quiz_to_folder':return await moveQuizSet(env,owner,args);
+  case 'list_quiz_attempts':return {attempts:await listQuizAttempts(env,owner,args)};
+  case 'get_quiz_attempt_analysis':return await getQuizAttemptAnalysis(env,owner,args);
+  case 'app_quiz_snapshot':return await quizSnapshot(env,owner);
+  case 'app_start_quiz_attempt':return await startQuizAttempt(env,owner,args);
+  case 'app_get_quiz_attempt':return await getQuizAttempt(env,owner,args);
+  case 'app_answer_quiz_question':return await answerQuizQuestion(env,owner,args);
+  case 'app_submit_quiz_attempt':return await submitQuizAttempt(env,owner,args);
   case 'list_folders':return {folders:await listFolders(env.DB,owner)};
   case 'create_deck_share':return await createDeckShare(env,owner,args);
   case 'list_deck_shares':return await listDeckShares(env,owner);
@@ -417,7 +452,7 @@ export async function callTool(name,env,owner,args={}){
   case 'create_visual_candidate':return await createCandidate(env,owner,args);
   case 'submit_source_check':return await submitSourceCheck(env,owner,args);
   case 'submit_visual_check':return await submitVisualCheck(env,owner,args);
-  case 'list_visual_candidates':return {visualBindings:await listVisualCandidates(env,owner)};
+  case 'list_visual_candidates':return {visualBindings:await listVisualCandidates(env,owner),...await quizSnapshot(env,owner)};
   case 'get_card_visual_audit':return await inspectVisualBinding(env,owner,required(args.bindingId,'bindingId'));
   case 'attach_visual_to_card':return await attachCardVisual(env,owner,args);
   case 'app_snapshot':return await snapshot(env,owner);
@@ -461,7 +496,7 @@ export async function handleMcp(req,env){
  const id=rpc.id??null;let result;
  switch(rpc.method){
   case 'server/discover':result={supportedVersions:['2026-07-28'],capabilities:{tools:{},resources:{}}};break;
-  case 'initialize':result={protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'noodl-flashcards',version:'0.12.0'}};break;
+  case 'initialize':result={protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'noodl-flashcards',version:'0.13.0'}};break;
   case 'notifications/initialized':return new Response(null,{status:202});
   case 'ping':result={};break;
   case 'tools/list':result={tools:TOOLS};break;
@@ -490,6 +525,18 @@ export async function handleApi(req,env){
   const origin=req.headers.get('origin');if(origin&&origin!==url.origin)fail('Invalid origin',403);
  }
  if(req.method==='GET'&&path==='/api/snapshot')return replyJson(await snapshot(env,owner));
+ if(req.method==='GET'&&path==='/api/quizzes')return replyJson(await quizSnapshot(env,owner));
+ if(req.method==='GET'&&path==='/api/quizzes/history')return replyJson({attempts:await listQuizAttempts(env,owner,{quizId:url.searchParams.get('quizId')||undefined,offset:Math.max(0,Number(url.searchParams.get('offset')||0)),limit:Math.min(200,Math.max(1,Number(url.searchParams.get('limit')||30)))})});
+ if(req.method==='POST'&&path==='/api/quizzes/folders')return replyJson(await createQuizFolder(env,owner,await parseBody(req)),201);
+ if(req.method==='POST'&&path==='/api/quizzes/folders/rename')return replyJson(await renameQuizFolder(env,owner,await parseBody(req)));
+ if(req.method==='POST'&&path==='/api/quizzes/folders/move')return replyJson(await moveQuizFolder(env,owner,await parseBody(req)));
+ if(req.method==='POST'&&path==='/api/quizzes/folders/delete')return replyJson(await deleteQuizFolder(env,owner,await parseBody(req)));
+ if(req.method==='POST'&&path==='/api/quizzes/move')return replyJson(await moveQuizSet(env,owner,await parseBody(req)));
+ if(req.method==='POST'&&path==='/api/quizzes/start')return replyJson(await startQuizAttempt(env,owner,await parseBody(req)),201);
+ if(req.method==='POST'&&path==='/api/quizzes/answer')return replyJson(await answerQuizQuestion(env,owner,await parseBody(req)));
+ if(req.method==='POST'&&path==='/api/quizzes/submit')return replyJson(await submitQuizAttempt(env,owner,await parseBody(req)));
+ const quizAttemptPath=path.match(/^\/api\/quizzes\/attempts\/([a-f0-9-]{36})(?:\/(analysis))?$/i);
+ if(req.method==='GET'&&quizAttemptPath)return replyJson(quizAttemptPath[2]?await getQuizAttemptAnalysis(env,owner,{attemptId:quizAttemptPath[1]}):await getQuizAttempt(env,owner,{attemptId:quizAttemptPath[1]}));
  if(req.method==='GET'&&path==='/api/shares')return replyJson(await listDeckShares(env,owner));
  if(req.method==='POST'&&path==='/api/shares')return replyJson(await createDeckShare(env,owner,await parseBody(req)),201);
  if(req.method==='POST'&&path==='/api/shares/revoke')return replyJson(await revokeDeckShare(env,owner,await parseBody(req)));
