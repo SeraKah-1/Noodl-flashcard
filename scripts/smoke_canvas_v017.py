@@ -28,6 +28,10 @@ async def scenario(browser,width,height):
      target=next(b for b in doc['blocks'] if b['id']==op['blockId']);target.update(x=op['x'],y=op['y'])
     elif op['op']=='update_block': next(b for b in doc['blocks'] if b['id']==op['blockId']).update(op['fields'])
     elif op['op']=='add_block': doc['blocks'].append(op['block'])
+    elif op['op']=='set_structure':
+     for item in op['items']: next(b for b in doc['blocks'] if b['id']==item['id']).update(item)
+    elif op['op']=='set_positions':
+     for item in op['positions']: next(b for b in doc['blocks'] if b['id']==item['id']).update(item)
    data={'revision':doc['revision']}
   else: data={}
   await route.fulfill(status=200,content_type='application/json',body=json.dumps(data))
@@ -131,6 +135,13 @@ async def scenario(browser,width,height):
  assert doc['blocks'][-1]['section'] is True
  await page.locator('[data-cv="outline"]').first.click()
  assert await page.locator('.cv-outline-tree').get_by_text('Cardiovascular section',exact=True).is_visible()
+ await page.locator('.cv-outline-tree').get_by_text('Cardiovascular section',exact=True).click()
+ if await page.locator('.cv-outline').is_visible(): await page.locator('[data-cv="outline"]').first.click()
+ await page.locator('[data-cv="arrange"]').click()
+ await page.locator('[data-cv="layout"]').click()
+ await page.get_by_label('Layout preset').select_option('elk')
+ await page.get_by_role('button',name='Apply layout').click()
+ await page.locator('.cv-dialog').wait_for(state='hidden')
  assert not errors,errors
  await ctx.close();print('PASS real Canvas browser',width,height)
 async def main():
