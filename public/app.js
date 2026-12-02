@@ -765,11 +765,17 @@ function folderForm(action,id){
  });
  $('#folderName')?.focus();
 }
-async function shareCloud(action,args={}){
+async function shareCloud(action,args={},type='deck'){
  if(state.backend==='local')throw Error('Berbagi tautan membutuhkan backend Noodl yang terhubung.');
  const method=action==='list'?'GET':'POST';
- if(state.backend==='embedded')return hostCall(action==='list'?'list_deck_shares':action==='create'?'create_deck_share':'revoke_deck_share',args);
- const endpoint=action==='revoke'?'/api/shares/revoke':'/api/shares';
+ const isQuiz=type==='quiz';
+ if(state.backend==='embedded'){
+  const tools=isQuiz?{list:'app_list_quiz_shares',create:'app_create_quiz_share',revoke:'app_revoke_quiz_share'}:
+   {list:'list_deck_shares',create:'create_deck_share',revoke:'revoke_deck_share'};
+  return hostCall(tools[action],args);
+ }
+ const base=isQuiz?'/api/quizzes/shares':'/api/shares';
+ const endpoint=action==='revoke'?`${base}/revoke`:isQuiz&&action==='list'?`${base}?${new URLSearchParams(args)}`:base;
  const response=await fetch(endpoint,{method,credentials:'same-origin',headers:{'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify(args)}:{})});
  const result=await response.json();if(!response.ok)throw Error(result.error||`HTTP ${response.status}`);return result;
 }
@@ -796,6 +802,57 @@ async function loadSharesForModal(deckId){
   box.innerHTML=active.map(x=>`<div class="share-active"><span>Link aktif hingga ${safe(new Date(x.expiresAt).toLocaleDateString('id-ID'))}. Konten selalu mengikuti deck terbaru.</span><button type="button" class="button danger" data-revoke-share="${safe(x.id)}">Cabut link</button></div>`).join('');
  }catch(e){box.textContent='Status berbagi tidak tersedia: '+e.message;}
 }
+async function shareQuiz(quizId){
+ const quiz=state.quizzes.find(item=>item.id===quizId);
+ if(!quiz||state.backend==='local')return;
+ const modal={kind:'quiz-share',quizId};
+ state.modal=modal;
+ modalRoot.innerHTML=`<div class="preview-modal" role="dialog" aria-modal="true" aria-labelledby="quizShareTitle"><div class="modal-panel folder-dialog">
+ <h2 id="quizShareTitle">Bagikan ${safe(quiz.title)}</h2>
+ <p>Siapa pun yang punya tautan dapat mengerjakan kuis tanpa login. Soal, gambar, dan pembahasan tersedia melalui tautan selama 30 hari.</p>
+ <div id="quizShareStatus" role="status">Memuat status tautan…</div>
+ <div id="quizShareLink"></div><div class="modal-footer">
+ <button class="button secondary" id="quizShareClose" type="button">Tutup</button>
+ <button class="button danger" id="quizShareRevoke" type="button" hidden>Cabut tautan</button>
+ <button class="button primary" id="quizShareCreate" type="button" disabled>Buat tautan publik</button></div></div></div>`;
+ const close=$('#quizShareClose'),create=$('#quizShareCreate'),revoke=$('#quizShareRevoke');
+ const status=$('#quizShareStatus'),link=$('#quizShareLink');
+ let active;
+ function showActive(share){
+  active=share;
+  revoke.hidden=!share;
+  create.textContent=share?'Ganti tautan':'Buat tautan publik';
+  status.textContent=share
+   ?`Tautan aktif hingga ${new Date(share.expiresAt).toLocaleDateString('id-ID')}. Ganti tautan akan mencabut tautan sebelumnya.`
+   :'Belum ada tautan publik untuk kuis ini.';
+ }
+ async function changeShare(action,args,onSuccess){
+  create.disabled=revoke.disabled=true;
+  try{
+   const result=await shareCloud(action,args,'quiz');
+   if(state.modal===modal)onSuccess(result);
+  }catch(error){
+   if(state.modal===modal)status.textContent=error.message||'Tautan kuis tidak dapat diperbarui.';
+  }finally{create.disabled=revoke.disabled=false;}
+ }
+ close.onclick=closeModal;
+ close.focus();
+ create.onclick=()=>void changeShare('create',{quizId},result=>{
+  showActive({id:result.shareId,expiresAt:result.expiresAt});
+  link.innerHTML=`<label for="quizShareUrl">Salin tautan ini</label><div class="share-link"><input id="quizShareUrl" readonly value="${safe(result.url)}"><button class="button secondary" id="quizShareCopy" type="button">Salin</button></div>`;
+  $('#quizShareCopy').onclick=async()=>{
+   const input=$('#quizShareUrl');
+   try{await navigator.clipboard.writeText(input.value);toast('Tautan kuis disalin.');}
+   catch{input.select();toast('Salin URL yang dipilih secara manual.');}
+  };
+ });
+ revoke.onclick=()=>void changeShare('revoke',{shareId:active.id},()=>{
+  link.replaceChildren();
+  showActive(null);
+  status.textContent='Tautan kuis sudah dicabut.';
+ });
+ await changeShare('list',{quizId},({shares})=>showActive(shares[0]));
+}
 function exportLocal(){const bytes=new Blob([JSON.stringify({format:'noodl-flashcards-backup-v1',exportedAt:new Date().toISOString(),decks:state.decks,folders:state.folders,reviews:state.reviews,media:state.media,quizzes:state.quizzes,quizFolders:state.quizFolders,quizAttempts:state.quizAttempts},null,2)],{type:'application/json'});const url=URL.createObjectURL(bytes);const a=document.createElement('a');a.href=url;a.download='noodl-flashcards-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function playTone(freq=600,duration=.09){if(!state.settings.sound)return;try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='sine';osc.frequency.value=freq;gain.gain.setValueAtTime(.045,ctx.currentTime);gain.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+duration);osc.connect(gain);gain.connect(ctx.destination);osc.start();osc.stop(ctx.currentTime+duration);osc.onended=()=>ctx.close();}catch{}}
 function vibrate(pattern=8){if(state.settings.haptics)navigator.vibrate?.(pattern)}
@@ -815,7 +872,7 @@ function quizRangePicker(quiz){
 }
 function renderQuizListing(){const query=(state.quizSearch||'').toLowerCase().trim(),folders=state.quizFolders.filter(x=>query?x.name.toLowerCase().includes(query):x.parentId===state.quizFolderId),sets=state.quizzes.filter(x=>query?(x.title+' '+(x.description||'')).toLowerCase().includes(query):(x.folderId??null)===state.quizFolderId);
  const attemptFor=id=>state.quizAttempts.find(a=>a.quizId===id&&a.status==='in_progress');
- return `<section class="folder-section"><div class="folder-section-head"><h2 class="section-heading">Folder Quiz <span class="chip">${folders.length}</span></h2></div>${folders.length?`<div class="folder-grid">${folders.map(f=>`<div class="folder-tile"><button class="folder-open" data-quiz-action="folder-open" data-id="${safe(f.id)}"><span class="folder-symbol">▧</span><span class="folder-info"><strong>${safe(f.name)}</strong><small>Folder khusus bank soal</small></span><span class="folder-arrow">›</span></button><div class="folder-actions"><button data-quiz-action="folder-rename" data-id="${safe(f.id)}">Ubah nama</button><button data-quiz-action="folder-move" data-id="${safe(f.id)}">Pindah</button><button data-quiz-action="folder-delete" data-id="${safe(f.id)}">Hapus folder</button></div></div>`).join('')}</div>`:'<p class="folder-empty">Belum ada folder Quiz di sini.</p>'}</section><section class="folder-section"><div class="folder-section-head"><h2 class="section-heading">Paket soal <span class="chip">${sets.length}</span></h2></div>${sets.length?`<div class="deck-grid">${sets.map(q=>`<article class="quiz-tile"><div class="quiz-tile-icon">✎</div><h3>${safe(q.title)}</h3><p>${safe(q.description||'Latihan multiple choice.')}</p><div class="quiz-meta"><span>${q.questionCount??q.questions?.length??0} soal</span><span>Versi ${q.revision}</span></div>${attemptFor(q.id)?'':quizRangePicker(q)}<div class="quiz-tile-actions"><button class="button primary" data-quiz-action="${attemptFor(q.id)?'resume':'start'}" data-id="${safe(attemptFor(q.id)?.attemptId||q.id)}">${attemptFor(q.id)?'Lanjutkan':'Mulai quiz'} →</button><button class="button secondary" data-quiz-action="set-move" data-id="${safe(q.id)}" title="Pindahkan paket soal">▤</button></div></article>`).join('')}</div>`:'<div class="empty"><h3>Belum ada soal di sini</h3><p>Minta ChatGPT membuat bank soal Quiz dari materi yang kamu pilih.</p></div>'}</section>`;}
+ return `<section class="folder-section"><div class="folder-section-head"><h2 class="section-heading">Folder Quiz <span class="chip">${folders.length}</span></h2></div>${folders.length?`<div class="folder-grid">${folders.map(f=>`<div class="folder-tile"><button class="folder-open" data-quiz-action="folder-open" data-id="${safe(f.id)}"><span class="folder-symbol">▧</span><span class="folder-info"><strong>${safe(f.name)}</strong><small>Folder khusus bank soal</small></span><span class="folder-arrow">›</span></button><div class="folder-actions"><button data-quiz-action="folder-rename" data-id="${safe(f.id)}">Ubah nama</button><button data-quiz-action="folder-move" data-id="${safe(f.id)}">Pindah</button><button data-quiz-action="folder-delete" data-id="${safe(f.id)}">Hapus folder</button></div></div>`).join('')}</div>`:'<p class="folder-empty">Belum ada folder Quiz di sini.</p>'}</section><section class="folder-section"><div class="folder-section-head"><h2 class="section-heading">Paket soal <span class="chip">${sets.length}</span></h2></div>${sets.length?`<div class="deck-grid">${sets.map(q=>`<article class="quiz-tile"><div class="quiz-tile-icon">✎</div><h3>${safe(q.title)}</h3><p>${safe(q.description||'Latihan multiple choice.')}</p><div class="quiz-meta"><span>${q.questionCount??q.questions?.length??0} soal</span><span>Versi ${q.revision}</span></div>${attemptFor(q.id)?'':quizRangePicker(q)}<div class="quiz-tile-actions"><button class="button primary" data-quiz-action="${attemptFor(q.id)?'resume':'start'}" data-id="${safe(attemptFor(q.id)?.attemptId||q.id)}">${attemptFor(q.id)?'Lanjutkan':'Mulai quiz'} →</button><button class="button secondary" data-quiz-action="set-move" data-id="${safe(q.id)}" title="Pindahkan paket soal">▤</button>${state.backend==='local'?'':`<button class="button secondary" data-quiz-action="share" data-id="${safe(q.id)}">Bagikan</button>`}</div></article>`).join('')}</div>`:'<div class="empty"><h3>Belum ada soal di sini</h3><p>Minta ChatGPT membuat bank soal Quiz dari materi yang kamu pilih.</p></div>'}</section>`;}
 function renderQuizLibrary(){const p=quizFolderPath(state.quizFolderId);if(state.quizFolderId&&!p.some(f=>f.id===state.quizFolderId))state.quizFolderId=null;const complete=state.quizAttempts.filter(a=>a.status==='submitted'),running=state.quizAttempts.filter(a=>a.status==='in_progress');return `<div class="screen"><div style="padding-top:38px"><span class="kicker">NOODL ✦ TEST YOUR UNDERSTANDING</span><h1 class="page-title">Batch Quiz <span style="color:var(--violet)">✎</span></h1><p class="page-intro">Bank soal dan folder terpisah dari flashcard. Kerjakan beberapa pilihan ganda, simpan progres, lalu bahas kesalahan dari riwayat yang sama.</p></div><section class="stats"><div class="stat"><div class="number">${state.quizzes.length}</div><div class="label">Paket quiz</div></div><div class="stat"><div class="number">${complete.length}</div><div class="label">Sesi selesai</div></div><div class="stat"><div class="number">${running.length}</div><div class="label">Belum disubmit</div></div></section><div class="quiz-section-nav"><button class="button primary" data-quiz-action="history">◷ Riwayat pengerjaan</button><button class="button secondary" data-quiz-action="create-chat">✧ Buat soal dengan ChatGPT</button></div><nav class="folder-crumbs" aria-label="Folder Quiz"><button data-quiz-action="folder-open" data-id="">⌂ Semua Quiz</button>${p.map(f=>`<span>›</span><button data-quiz-action="folder-open" data-id="${safe(f.id)}">${safe(f.name)}</button>`).join('')}</nav><div class="library-tools"><input class="search" id="quizSearch" placeholder="Cari folder atau soal..." aria-label="Cari bank soal" value="${safe(state.quizSearch||'')}"/><button class="button secondary" data-quiz-action="folder-create">＋ Folder Quiz</button></div><div id="quizListing">${renderQuizListing()}</div><div class="notice">Quiz tidak mengubah jadwal SRS flashcard. Jawaban benar dan pembahasan baru ditampilkan setelah sesi dikirim. Riwayat yang tersimpan mempertahankan versi soal asli.</div></div>`;}
 function quizPageRange(){const a=state.quizAttempt,n=a?.questions?.length||0,size=[10,20,50].includes(state.quizPageSize)?state.quizPageSize:20,i=Math.max(0,Math.min(state.quizIndex,n-1));const start=Math.floor(i/size)*size;return {start,end:Math.min(start+size,n),size,totalPages:Math.max(1,Math.ceil(n/size))};}
 function quizCounts(){const a=state.quizAttempt;return {answered:a?.questions?.filter(q=>!!a.answers?.[q.id]?.selectedOptionId).length||0,flagged:a?.questions?.filter(q=>!!a.answers?.[q.id]?.flagged).length||0,total:a?.questions?.length||0};}
@@ -1101,6 +1158,7 @@ function quizFolderForm(action,id){const folder=state.quizFolders.find(x=>x.id==
 async function handleQuizAction(node){const action=node.dataset.quizAction,id=node.dataset.id,index=Number(node.dataset.index);if(['folder-create','folder-rename','folder-move','folder-delete','set-move'].includes(action)){quizFolderForm(action.replace('folder-',''),id);return;}
  if(action==='folder-open'){state.quizFolderId=id||null;state.quizSearch='';render();return;}
  if(action==='more-history'){const older=await quizCall('historyPage',{offset:state.quizAttempts.length,limit:30});if(!older.attempts?.length)state.quizHistoryExhausted=true;else{const known=new Set(state.quizAttempts.map(x=>x.attemptId));state.quizAttempts.push(...older.attempts.filter(x=>!known.has(x.attemptId)));}render();return;}if(action==='library'){navigate('quiz');return;}if(action==='history'){await quizUpdateSnapshot();navigate('quiz-history');return;}if(action==='create-chat'){await createQuizWithChatGPT();return;}
+ if(action==='share'){await shareQuiz(id);return;}
  if(action==='start'){await quizStart(id);return;}if(action==='resume'||action==='view-attempt'){await quizOpenAttempt(id);return;}
  if(['result-prev','result-next','result-retry'].includes(action)){
  const count=state.quizResult?.totalItems??state.quizResult?.items?.length??0,limit=Math.max(0,Math.ceil(count/20)-1);
