@@ -2,6 +2,7 @@ import {listCanvases,getCanvas,getCanvasFull,getCanvasBlock,createCanvas,patchCa
 import {quizSnapshot,listQuizQuestions,getQuizQuestionOrder,appendQuizQuestions,resetQuizAttempt,deleteQuizAttempt,listQuizFolders,createQuizFolder,renameQuizFolder,moveQuizFolder,deleteQuizFolder,moveQuizSet,listQuizSets,getQuizSet,createQuizSet,updateQuizSet,startQuizAttempt,getQuizAttempt,answerQuizQuestion,saveQuizAnswers,submitQuizAttempt,listQuizAttempts,getQuizAttemptAnalysis} from './quizzes.js';
 import {mediaRequirementOf} from '../shared/mediaPolicy.js';
 import {createDeckShare,listDeckShares,revokeDeckShare,getSharedDeck,serveSharedImage} from './sharing.js';
+import {createQuizShare,listQuizShares,revokeQuizShare,getPublicQuiz,readPublicQuizPage,gradePublicQuiz,serveSharedQuizImage} from './quizSharing.js';
 import {validateCard,validateDeckInput,validateReview,validateProvenance,validateVisualReview} from './validation.js';
 import {assertProcedureSequence} from '../shared/logic.js';
 import {assertAllApprovedMedia,cardVisualReadiness,storePendingImage,fetchAllowedImage,getOwnerMedia,mediaSummary,listOwnerMedia,serveOwnerMedia,readOwnerMediaChunk,rejectOwnerMedia,identifyImage,acceptPendingMediaIntegrity,readMediaForModel} from './media.js';
@@ -386,6 +387,9 @@ export const TOOLS=[
  tool('list_deck_shares','List owner-controlled share links and whether they are active; secret tokens are never returned again.',{},[],{readOnly:true}),
  tool('revoke_deck_share','Immediately invalidate a share link; existing cards and reviews remain intact.',{shareId:schema},['shareId']),
  tool('list_quiz_sets','List multiple-choice quiz banks only; flashcard decks remain separate.',{},[],{readOnly:true}),
+ tool('app_list_quiz_shares','List active public links for an owned quiz.',{quizId:schema},['quizId'],{readOnly:true,appOnly:true}),
+ tool('app_create_quiz_share','Publish only the explicitly selected owned quiz to anyone with the new link. Replaces the old link and expires in 30 days.',{quizId:schema},['quizId'],{idempotent:false,appOnly:true}),
+ tool('app_revoke_quiz_share','Revoke the selected public quiz link.',{shareId:schema},['shareId'],{appOnly:true}),
  tool('get_quiz_set','Read full owner quiz with answer keys; for banks above 100 questions prefer list_quiz_questions to avoid huge MCP responses.',{quizId:schema},['quizId'],{readOnly:true}),
  tool('list_quiz_questions','Read 1..50 owner-authorized quiz questions, including answer keys and explanations for editing. Paginate with offset until hasMore=false.',{quizId:schema,offset:{type:'integer',minimum:0,maximum:1000},limit:{type:'integer',minimum:1,maximum:50}},['quizId'],{readOnly:true}),
  tool('get_quiz_question_order','List ordered IDs and short previews, paginated (default 100). Use for large-bank questionOrder edits.',{quizId:schema,offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:1000}},['quizId'],{readOnly:true}),
@@ -460,6 +464,9 @@ export async function callTool(name,env,owner,args={}){
   case 'create_deck_share':return await createDeckShare(env,owner,args);
   case 'list_deck_shares':return await listDeckShares(env,owner);
   case 'revoke_deck_share':return await revokeDeckShare(env,owner,args);
+  case 'app_list_quiz_shares':return await listQuizShares(env,owner,args);
+  case 'app_create_quiz_share':return await createQuizShare(env,owner,args);
+  case 'app_revoke_quiz_share':return await revokeQuizShare(env,owner,args);
   case 'create_folder':return await createFolder(env,owner,args);
   case 'rename_folder':return await renameFolder(env,owner,args);
   case 'move_folder':return await moveFolder(env,owner,args);
@@ -580,6 +587,9 @@ export async function handleApi(req,env){
  const cp=path.match(/^\/api\/canvases\/([a-f0-9-]{36})$/i);
  if(req.method==='GET'&&cp)return replyJson(await getCanvasFull(env,owner,{canvasId:cp[1]}));
  if(req.method==='GET'&&path==='/api/quizzes')return replyJson(await quizSnapshot(env,owner));
+ if(req.method==='GET'&&path==='/api/quizzes/shares')return replyJson(await listQuizShares(env,owner,{quizId:url.searchParams.get('quizId')}));
+ if(req.method==='POST'&&path==='/api/quizzes/shares')return replyJson(await createQuizShare(env,owner,await parseBody(req)),201);
+ if(req.method==='POST'&&path==='/api/quizzes/shares/revoke')return replyJson(await revokeQuizShare(env,owner,await parseBody(req)));
  if(req.method==='GET'&&path==='/api/quizzes/history')return replyJson({attempts:await listQuizAttempts(env,owner,{quizId:url.searchParams.get('quizId')||undefined,offset:Math.max(0,Number(url.searchParams.get('offset')||0)),limit:Math.min(200,Math.max(1,Number(url.searchParams.get('limit')||30)))})});
  if(req.method==='POST'&&path==='/api/quizzes/folders')return replyJson(await createQuizFolder(env,owner,await parseBody(req)),201);
  if(req.method==='POST'&&path==='/api/quizzes/folders/rename')return replyJson(await renameQuizFolder(env,owner,await parseBody(req)));
@@ -628,6 +638,11 @@ export async function handleApi(req,env){
  if(req.method==='POST'&&path==='/api/review/undo')return replyJson(await undoReview(env,owner,await parseBody(req)));
  return replyJson({error:'Not found'},404);
 }
+async function sharedViewer(req,env,asset){
+ if(!env.ASSETS)fail('Static shared viewer unavailable',503);
+ const response=await env.ASSETS.fetch(new Request(new URL(asset,req.url),req));
+ return new Response(response.body,{status:response.status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+}
 export default {
  async fetch(req,env,ctx){
   const url=new URL(req.url);
@@ -640,10 +655,20 @@ export default {
     if(share[3])return await serveSharedImage(env,share[1],share[3]);
     // Validate/reject expired links before serving the viewer shell.
     await getSharedDeck(env,share[1]);
-    if(!env.ASSETS)fail('Static shared viewer unavailable',503);
-    const sharedUrl=new URL('/shared.html',url.origin);
-    const response=await env.ASSETS.fetch(new Request(sharedUrl,req));
-    return new Response(response.body,{status:response.status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+    return await sharedViewer(req,env,'/shared.html');
+   }
+   const quizShare=url.pathname.match(/^\/q\/([a-f0-9]{64})(?:\/(questions|grade|media\/([a-f0-9-]{36})))?\/?$/i);
+   if(quizShare){
+    const [,token,action,mediaId]=quizShare;
+    if(action==='grade'&&req.method==='POST')return replyJson(await gradePublicQuiz(env,token,await parseBody(req,300000)));
+    if(req.method!=='GET'||action==='grade')return replyJson({error:'Method not allowed'},405);
+    if(action==='questions'){
+     const revision=url.searchParams.get('revision');
+     return replyJson(await readPublicQuizPage(env,token,Number(url.searchParams.get('offset')??0),revision===null?null:Number(revision)));
+    }
+    if(mediaId)return await serveSharedQuizImage(env,token,mediaId);
+    await getPublicQuiz(env,token);
+    return await sharedViewer(req,env,'/shared-quiz.html');
    }
    if(url.pathname==='/mcp'){
     if(req.method!=='POST')return replyJson({error:'POST required'},405);

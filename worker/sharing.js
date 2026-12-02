@@ -2,10 +2,10 @@ import {imageReferences} from '../shared/mediaPolicy.js';
 
 const now=()=>new Date().toISOString();
 function bad(message,status=400){const e=new Error(message);e.status=status;throw e;}
-const tokenPattern=/^[0-9a-f]{64}$/i;
-async function digest(token){const bytes=new TextEncoder().encode(token);return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');}
-function newToken(){return [...crypto.getRandomValues(new Uint8Array(32))].map(b=>b.toString(16).padStart(2,'0')).join('');}
-function publicUrl(env,token){const base=String(env.PUBLIC_SITE_URL||'https://noodl-flashcards.sire-e.chatgpt.site').replace(/\/+$/,'');if(!/^https:\/\/[\w.-]+(?::\d+)?$/i.test(base))bad('PUBLIC_SITE_URL must be a trusted HTTPS origin',503);return `${base}/s/${token}`;}
+export const tokenPattern=/^[0-9a-f]{64}$/i;
+export async function digest(token){const bytes=new TextEncoder().encode(token);return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');}
+export function newToken(){return [...crypto.getRandomValues(new Uint8Array(32))].map(b=>b.toString(16).padStart(2,'0')).join('');}
+export function publicUrl(env,token,route='s'){const base=String(env.PUBLIC_SITE_URL||'https://noodl-flashcards.sire-e.chatgpt.site').replace(/\/+$/,'');if(!/^https:\/\/[\w.-]+(?::\d+)?$/i.test(base))bad('PUBLIC_SITE_URL must be a trusted HTTPS origin',503);return `${base}/${route}/${token}`;}
 export async function listDeckShares(env,owner){
  const rows=(await env.DB.prepare(`SELECT s.id,s.deck_id,s.created_at,s.expires_at,s.revoked_at,d.title FROM deck_shares s JOIN decks d ON d.id=s.deck_id AND d.owner_id=s.owner_id WHERE s.owner_id=? ORDER BY s.created_at DESC LIMIT 100`).bind(owner).all()).results;
  return {shares:rows.map(r=>({id:r.id,deckId:r.deck_id,deckTitle:r.title,createdAt:r.created_at,expiresAt:r.expires_at,revokedAt:r.revoked_at,active:!r.revoked_at&&r.expires_at>now()}))};
@@ -48,6 +48,9 @@ export async function serveSharedImage(env,token,mediaId){
  const {owner,deck}=await publicShare(env,token);
  // The token grants ONLY images actually referenced by this live shared deck.
  if(!deck.cards.some(c=>imageReferences(c).some(r=>r.assetId===mediaId)))bad('Image not found in shared deck',404);
+ return servePublicImage(env,owner,mediaId);
+}
+export async function servePublicImage(env,owner,mediaId){
  const row=await env.DB.prepare(`SELECT storage_key,mime FROM media WHERE id=? AND owner_id=? AND status='approved'`).bind(mediaId,owner).first();
  if(!row||!['image/png','image/jpeg','image/webp'].includes(row.mime))bad('Image unavailable',404);
  const object=await env.MEDIA.get(row.storage_key);if(!object)bad('Image unavailable',404);
