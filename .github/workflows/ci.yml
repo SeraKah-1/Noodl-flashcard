@@ -17,6 +17,7 @@ jobs:
       - run: python -m pip install playwright==1.51.0
       - run: python -m playwright install --with-deps chromium
       - run: python scripts/smoke_canvas_v017.py
+      - run: python scripts/smoke_batch_retry_v0131.py
       - uses: actions/upload-artifact@v4
         with:
           name: noodl-v019-sites-build

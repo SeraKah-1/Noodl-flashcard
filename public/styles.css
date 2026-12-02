@@ -296,6 +296,10 @@ html[data-reduced-motion="true"] body.in-player .deep-page-body.deep-enter-next,
 .quiz-batch-toolbar strong{font-size:12px;color:#76689d}
 .quiz-batch-toolbar .button{font-size:11px;min-height:34px;padding:6px 10px}
 .quiz-save-indicator{font-size:11px;font-weight:650;color:#75698d;margin-left:auto}
+.quiz-save-dialog{position:fixed;inset:0;margin:auto;width:min(430px,calc(100% - 24px));max-height:calc(100dvh - 24px);color:var(--ink)}
+.quiz-save-dialog::backdrop{background:#25213cb3}
+.quiz-save-dialog p{font-size:15px}
+.quiz-save-dialog .button{min-height:44px}
 .quiz-index-drawer {background:#ffffffd9;border:1px solid #e8e0f2;border-radius:16px;padding:11px 15px;margin-bottom:10px}
 .quiz-index-drawer summary{font-size:12px;color:var(--violet-dark);font-weight:800;cursor:pointer}
 .quiz-index-drawer .quiz-numbers{margin:12px 0 4px;max-height:185px;overflow-y:auto}

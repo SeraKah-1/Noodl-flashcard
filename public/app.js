@@ -5,6 +5,7 @@ import {mediaRequirementOf,frontImageIds,knownFrontMediaReady} from '/shared/med
 // For static hosting, shared logic is copied at /shared/logic.js by build/deployment.
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const main=$('#main'),modalRoot=$('#modalRoot');
+const quizSaveDialog=$('#quizSaveDialog'),quizSaveRetry=$('#quizSaveRetry');
 const uuid=()=>crypto.randomUUID();
 const safe=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const defaults={sound:true,haptics:true,timer:true,clues:true,reducedMotion:false,showSource:true};
@@ -19,7 +20,7 @@ async function openStore(owner){
  return await new Promise((resolve,reject)=>{req.onupgradeneeded=()=>req.result.createObjectStore('kv');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
 }
 async function dbGet(key){if(!store)return undefined;return new Promise((resolve,reject)=>{const tx=store.transaction('kv','readonly'),q=tx.objectStore('kv').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});}
-async function dbSet(key,value){if(!store)return;return new Promise((resolve,reject)=>{const tx=store.transaction('kv','readwrite');tx.objectStore('kv').put(value,key);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});}
+async function dbSet(key,value){if(!store)return;return new Promise((resolve,reject)=>{const tx=store.transaction('kv','readwrite');tx.objectStore('kv').put(value,key);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??new Error('Penyimpanan lokal dibatalkan'));});}
 async function persist(){await dbSet('state',{decks:state.decks,folders:state.folders,quizzes:state.quizzes,quizFolders:state.quizFolders,quizAttempts:state.quizAttempts,quizHistoryRecords:state.backend==='local'?state.quizHistoryRecords:undefined,quizAttempt:state.quizAttempt,quizIndex:state.quizIndex,quizPageSize:state.quizPageSize,quizPendingActions:state.quizPendingActions,visualMaps:state.visualMaps,visualMapFolders:state.visualMapFolders,visualMap:state.backend==='local'?state.visualMap:undefined,reviews:state.reviews,media:state.backend==='local'?state.media:state.media.map(({dataUrl,...meta})=>meta),visualBindings:state.visualBindings,queue:state.queue,settings:state.settings});}
 function demoDeck(){return {id:'demo-noodl',title:'Sistem Saraf — Demo',description:'Kartu contoh untuk menguji swipe, timer, clue, dan review.',revision:1,updatedAt:new Date().toISOString(),cards:[
  {id:'demo-1',front:[{type:'text',text:'Apa fungsi utama mielin pada akson neuron?'}],back:[{type:'text',text:'Meningkatkan kecepatan hantaran impuls melalui konduksi saltatori.'}],backPages:[{id:'mekanisme',kind:'explanation',title:'Mekanisme konduksi',blocks:[{type:'text',text:'Lapisan mielin mengisolasi sebagian besar membran akson. Potensial aksi dihasilkan ulang terutama pada nodus Ranvier, sehingga transmisi impuls menjadi lebih efisien.\n\nContoh ini hanya untuk demonstrasi halaman jawaban Noodl, bukan kutipan dari berkas kuliah.'}]},{id:'normal',kind:'normal',title:'Keadaan normal',blocks:[{type:'text',text:'Pada akson bermielin yang sehat, propagasi impuls terjadi lebih cepat dibandingkan banyak akson tak bermielin dengan diameter sebanding.'}]},{id:'abnormal',kind:'abnormal',title:'Jika mielin rusak',blocks:[{type:'text',text:'Kerusakan mielin dapat memperlambat atau menghambat penghantaran impuls. Konsekuensi klinis bergantung pada lokasi dan tingkat kerusakan.'}]},{id:'visual',kind:'visual',title:'Visual terverifikasi',blocks:[{type:'text',text:'Gambar slide asli atau ilustrasi tambahan baru boleh ditempel di sini setelah proses pemeriksaan sumber, pemeriksaan visual final, dan persetujuan pengguna untuk halaman ini.'}]}],clues:[{atSecond:5,text:'Berhubungan dengan lapisan pembungkus akson.'},{atSecond:10,text:'Fokus pada kecepatan rambat sinyal.'},{atSecond:15,text:'Impuls melompat antar nodus Ranvier.'}],timerSeconds:20,tags:['Neuroanatomi']},
@@ -64,7 +65,7 @@ function navigate(to,{historyMode='push'}={}){
  if(historyMode==='push'&&location.hash!=='#'+to)history.pushState({noodl:true,route:to},'','#'+to);
  else if(historyMode==='replace')history.replaceState({noodl:true,route:to},'','#'+to);
  $$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.nav===to));
- updateBackButton();render();
+ updateBackButton();render();updateQuizSaveDialog();
 }
 function updateBackButton(){const back=$('#headerBack');if(!back)return;back.disabled=state.route==='home'&&!state.activeFolderId&&!state.modal&&!state.navTrail.length;}
 function backInApp(){
@@ -820,7 +821,7 @@ function quizPageRange(){const a=state.quizAttempt,n=a?.questions?.length||0,siz
 function quizCounts(){const a=state.quizAttempt;return {answered:a?.questions?.filter(q=>!!a.answers?.[q.id]?.selectedOptionId).length||0,flagged:a?.questions?.filter(q=>!!a.answers?.[q.id]?.flagged).length||0,total:a?.questions?.length||0};}
 function renderQuizQuestion(q,i){const a=state.quizAttempt.answers?.[q.id]||{},selected=a.selectedOptionId??null;const missing=!!q.requiresImage&&(!q.imageAssetId||!mediaSrc(q.imageAssetId)||state.quizBrokenImages.has(q.imageAssetId));return `<article class="quiz-question-panel quiz-batch-question" id="quiz-question-${i+1}" data-question-index="${i}" data-question-id="${safe(q.id)}"><div class="quiz-question-top"><span class="kicker">SOAL ${String(i+1).padStart(2,'0')}</span><button class="quiz-flag" data-quiz-action="flag" data-index="${i}" aria-pressed="${!!a.flagged}">${a.flagged?'⚑ Ditandai':'⚐ Tandai'}</button></div><div class="quiz-stem">${safe(q.stem)}</div>${q.imageAssetId&&mediaSrc(q.imageAssetId)&&!state.quizBrokenImages.has(q.imageAssetId)?`<div class="quiz-image"><img data-media-id="${safe(q.imageAssetId)}" data-zoom="${safe(q.imageAssetId)}" src="${safe(mediaSrc(q.imageAssetId))}" alt="Gambar penunjang soal ${i+1}" loading="lazy"/><small>Ketuk gambar untuk memperbesar</small></div>`:q.imageAssetId&&!q.requiresImage?'<p class="quiz-muted">Gambar pendukung tidak tersedia; soal teks tetap bisa dikerjakan.</p>':''}${missing?'<p class="quiz-error">Gambar inti soal tidak tersedia; soal ini belum bisa dijawab.</p>':''}<div class="quiz-options" role="group" aria-label="Pilihan jawaban soal ${i+1}">${q.options.map((option,j)=>`<button class="quiz-option ${selected===option.id?'selected':''}" data-quiz-action="answer" data-index="${i}" data-option="${safe(option.id)}" ${missing?'disabled':''} aria-pressed="${selected===option.id}"><span class="quiz-letter">${String.fromCharCode(65+j)}</span><span>${safe(option.text)}</span><span class="quiz-selection">${selected===option.id?'✓':''}</span></button>`).join('')}</div>${q.clue?`<details class="quiz-clue"><summary>Butuh petunjuk?</summary><p>${safe(q.clue)}</p></details>`:''}<div class="quiz-confidence"><span>Seberapa yakin? <small>opsional</small></span>${[[1,'Menebak'],[2,'Ragu'],[3,'Yakin']].map(([v,label])=>`<button class="quiz-confidence-btn ${a.confidence===v?'selected':''}" data-quiz-action="confidence" data-index="${i}" data-value="${v}" aria-pressed="${a.confidence===v}">${label}</button>`).join('')}</div></article>`;}
 function renderQuizPlayer(){const attempt=state.quizAttempt;if(!attempt)return '<p>Belum ada sesi quiz.</p>';const {start,end,size,totalPages}=quizPageRange(),{answered,flagged,total}=quizCounts(),page=Math.floor(start/size)+1;
- return `<div class="screen quiz-player-page quiz-batch-page"><div class="session-head"><button class="button secondary" data-quiz-action="leave">← Keluar</button><div><h2 class="session-title">${safe(attempt.quizTitle||state.quizzes.find(x=>x.id===attempt.quizId)?.title||'Batch Quiz')}</h2><p class="session-sub"><span data-quiz-counter>${answered} / ${total} terjawab</span> · <span data-quiz-flags>${flagged} ditandai</span> · ${state.backend==='local'?'Tersimpan lokal':'Sinkronisasi cloud'}</p></div><button class="button secondary" data-quiz-action="history" title="Riwayat ujian">◷</button></div><div class="progress-rail"><div class="progress-bar" data-quiz-progress style="width:${Math.round(answered/Math.max(1,total)*100)}%"></div></div><div class="quiz-batch-toolbar"><label for="quizBatchSize">Tampilkan <select id="quizBatchSize" aria-label="Jumlah soal per halaman">${[10,20,50].map(n=>`<option value="${n}" ${n===size?'selected':''}>${n} soal</option>`).join('')}</select></label><strong>Halaman ${page} / ${totalPages}</strong><button class="button secondary" data-quiz-action="next-unanswered">Soal belum dijawab ↗</button><small class="quiz-save-indicator" role="status" aria-live="polite">${state.quizSyncError?'Gagal menyimpan; ulangi sinkronisasi':state.quizPendingActions.length?`${state.quizPendingActions.length} perubahan menunggu cloud`:'Semua jawaban tersimpan'}</small><button class="button secondary" data-quiz-action="retry-save" ${state.quizSyncError?'':'hidden'}>Ulangi simpan</button></div><details class="quiz-index-drawer"><summary>Navigasi nomor soal · ${total} soal</summary><nav class="quiz-numbers" aria-label="Pilih nomor soal">${attempt.questions.map((item,j)=>`<button class="quiz-number ${j===state.quizIndex?'current':''} ${attempt.answers?.[item.id]?.selectedOptionId?'answered':''} ${attempt.answers?.[item.id]?.flagged?'flagged':''}" data-quiz-action="jump" data-index="${j}" aria-label="Soal ${j+1}">${j+1}</button>`).join('')}</nav></details><div class="quiz-batch-questions">${attempt.questions.slice(start,end).map((q,j)=>renderQuizQuestion(q,start+j)).join('')}</div><div class="quiz-player-controls"><button class="button secondary" data-quiz-action="prev" ${start===0?'disabled':''}>← ${size} soal sebelumnya</button><button class="button secondary" data-quiz-action="next" ${end===total?'disabled':''}>${size} soal berikutnya →</button></div><div class="quiz-submit-panel"><span data-quiz-submit-count>${answered} dari ${total} terjawab · ${flagged} ditandai</span><button class="button secondary" data-quiz-action="reset" title="Kosongkan jawaban sesi ini tanpa menghapus soalnya">↺ Reset jawaban</button><button class="button primary" data-quiz-action="submit" ${state.quizSyncError?'disabled':''}>Kirim & lihat hasil ✦</button></div><p class="quiz-muted">Kunci dan pembahasan tetap tersembunyi hingga sesi dikirim.</p></div>`;}
+ return `<div class="screen quiz-player-page quiz-batch-page"><div class="session-head"><button class="button secondary" data-quiz-action="leave">← Keluar</button><div><h2 class="session-title">${safe(attempt.quizTitle||state.quizzes.find(x=>x.id===attempt.quizId)?.title||'Batch Quiz')}</h2><p class="session-sub"><span data-quiz-counter>${answered} / ${total} terjawab</span> · <span data-quiz-flags>${flagged} ditandai</span> · ${state.backend==='local'?'Tersimpan lokal':'Sinkronisasi cloud'}</p></div><button class="button secondary" data-quiz-action="history" title="Riwayat ujian">◷</button></div><div class="progress-rail"><div class="progress-bar" data-quiz-progress style="width:${Math.round(answered/Math.max(1,total)*100)}%"></div></div><div class="quiz-batch-toolbar"><label for="quizBatchSize">Tampilkan <select id="quizBatchSize" aria-label="Jumlah soal per halaman">${[10,20,50].map(n=>`<option value="${n}" ${n===size?'selected':''}>${n} soal</option>`).join('')}</select></label><strong>Halaman ${page} / ${totalPages}</strong><button class="button secondary" data-quiz-action="next-unanswered">Soal belum dijawab ↗</button><small class="quiz-save-indicator" role="status" aria-live="polite">${quizSaveStatus()}</small><button class="button secondary" data-quiz-action="retry-save" ${state.quizSyncError?'':'hidden'}>Ulangi simpan</button></div><details class="quiz-index-drawer"><summary>Navigasi nomor soal · ${total} soal</summary><nav class="quiz-numbers" aria-label="Pilih nomor soal">${attempt.questions.map((item,j)=>`<button class="quiz-number ${j===state.quizIndex?'current':''} ${attempt.answers?.[item.id]?.selectedOptionId?'answered':''} ${attempt.answers?.[item.id]?.flagged?'flagged':''}" data-quiz-action="jump" data-index="${j}" aria-label="Soal ${j+1}">${j+1}</button>`).join('')}</nav></details><div class="quiz-batch-questions">${attempt.questions.slice(start,end).map((q,j)=>renderQuizQuestion(q,start+j)).join('')}</div><div class="quiz-player-controls"><button class="button secondary" data-quiz-action="prev" ${start===0?'disabled':''}>← ${size} soal sebelumnya</button><button class="button secondary" data-quiz-action="next" ${end===total?'disabled':''}>${size} soal berikutnya →</button></div><div class="quiz-submit-panel"><span data-quiz-submit-count>${answered} dari ${total} terjawab · ${flagged} ditandai</span><button class="button secondary" data-quiz-action="reset" title="Kosongkan jawaban sesi ini tanpa menghapus soalnya">↺ Reset jawaban</button><button class="button primary" data-quiz-action="submit" ${state.quizSyncError?'disabled':''}>Kirim & lihat hasil ✦</button></div><p class="quiz-muted">Kunci dan pembahasan tetap tersembunyi hingga sesi dikirim.</p></div>`;}
 function renderQuizHistory(){const rows=state.quizAttempts;return `<div class="screen narrow"><div style="padding-top:35px"><span class="kicker">YOUR QUIZ JOURNAL</span><h1 class="page-title">Riwayat Quiz ◷</h1><p class="page-intro">Nilai, jawaban yang keliru, dan versi soal saat dikerjakan tetap tersimpan. ChatGPT bisa membacanya lewat MCP setelah sesi dikirim.</p></div><div class="quiz-section-nav"><button class="button secondary" data-quiz-action="library">← Bank soal</button><button class="button primary" data-quiz-action="create-chat">✧ Buat quiz lagi</button></div>${rows.length?`<div class="quiz-history-list">${rows.map(x=>`<article class="quiz-history-row"><div><strong>${safe(x.quizTitle)}</strong><small>${safe(new Date(x.startedAt).toLocaleString('id-ID'))} · ${x.status==='submitted'?'Selesai':'Belum disubmit'} · Versi soal ${x.quizRevision}</small></div><div class="quiz-history-score">${x.status==='submitted'?`${x.score}/${x.total}`:'—'}</div><button class="button ${x.status==='submitted'?'secondary':'primary'}" data-quiz-action="${x.status==='submitted'?'view-attempt':'resume'}" data-id="${safe(x.attemptId)}">${x.status==='submitted'?'Analisis':'Lanjutkan'}</button></article>`).join('')}${rows.length>=30&&!state.quizHistoryExhausted?'<button class="button secondary full" data-quiz-action="more-history">Muat 30 sesi lebih lama ↓</button>':''}</div>`:'<div class="empty"><h3>Belum ada sesi quiz</h3><p>Kerjakan satu paket soal; riwayat jawaban akan muncul di sini.</p></div>'}</div>`;}
 function renderQuizResult(){const result=state.quizResult;if(!result)return '<p>Belum ada hasil.</p>';const m=result.summary,items=result.items||[],pageSize=20,totalPages=Math.max(1,Math.ceil((result.totalItems??items.length)/pageSize)),page=Math.max(0,Math.min(state.quizResultPage||0,totalPages-1)),visible=result.offset===undefined?items.slice(page*pageSize,(page+1)*pageSize):items;return `<div class="screen narrow"><div class="quiz-results-head"><span class="kicker">Sudah dikirim · ${safe(new Date(m.submittedAt).toLocaleString('id-ID'))}</span><h1 class="page-title">Hasil Quiz</h1><div class="quiz-result-score">${m.score}<span> / ${m.total}</span></div><p class="page-intro">${m.percent}% jawaban benar · ${m.unanswered} belum dijawab. Ini hasil dari jawaban yang tersimpan, bukan perkiraan ChatGPT.</p></div><div class="quiz-section-nav"><button class="button primary" data-quiz-action="discuss" data-id="${safe(m.attemptId)}">✧ Bahas kesalahan dengan ChatGPT</button><button class="button secondary" data-quiz-action="history">◷ Riwayat</button><button class="button secondary" data-quiz-action="library">Bank soal</button></div><h2 class="section-heading" style="margin:28px 0 12px">Pembahasan per soal · Halaman ${page+1}/${totalPages}</h2>${result.loadError?'<button class="button secondary" data-quiz-action="result-retry">Muat ulang pembahasan</button>':''}${visible.map((x,j)=>{const i=page*pageSize+j;return ({x,i});}).map(({x,i})=>{const chosen=x.options.find(o=>o.id===x.selectedOptionId),correct=x.options.find(o=>o.id===x.correctOptionId);return `<article class="quiz-analysis ${x.isCorrect?'correct':'incorrect'}"><div class="quiz-analysis-top"><span class="chip">Soal ${i+1}</span><strong>${x.isCorrect?'✓ Benar':x.unanswered?'○ Tidak dijawab':'× Keliru'}</strong></div><h3>${safe(x.stem)}</h3><div class="quiz-answer-comparison"><p><span>Jawabanmu</span><b>${chosen?safe(chosen.text):'Tidak dijawab'}</b></p><p><span>Jawaban terbaik</span><b>${correct?safe(correct.text):'—'}</b></p></div>${!x.isCorrect&&x.distractorExplanations?.[x.selectedOptionId]?`<p class="quiz-why-wrong">Kenapa pilihanmu kurang tepat: ${safe(x.distractorExplanations[x.selectedOptionId])}</p>`:''}<div class="quiz-explanation"><strong>Pembahasan</strong><p>${safe(x.explanation)}</p></div>${x.source?`<small class="quiz-source">Sumber: ${safe(x.source.document)}${x.source.page?' · Hal. '+x.source.page:''}</small>`:''}</article>`;}).join('')}${totalPages>1?`<div class="quiz-result-pagination"><button class="button secondary" data-quiz-action="result-prev" ${page===0?'disabled':''}>← 20 soal sebelumnya</button><span>${page*pageSize+1}–${Math.min(result.totalItems??items.length,(page+1)*pageSize)} dari ${result.totalItems??items.length} pembahasan</span><button class="button secondary" data-quiz-action="result-next" ${page===totalPages-1?'disabled':''}>20 soal berikutnya →</button></div>`:''}<div class="notice">Pembahasan otomatis bukan bukti kualitas soal. Untuk soal medis, periksa kembali sumber dan kemungkinan adanya lebih dari satu jawaban yang sama-sama masuk akal.</div></div>`;}
 async function quizCall(name,args={}){
@@ -864,10 +865,54 @@ function quizScrollTo(index,behavior='auto'){const target=document.getElementByI
 function quizJump(index){const a=state.quizAttempt;if(!a)return;const next=Math.max(0,Math.min(a.questions.length-1,index)),oldPage=Math.floor(state.quizIndex/state.quizPageSize),newPage=Math.floor(next/state.quizPageSize);state.quizIndex=next;if(oldPage!==newPage)render();quizRefreshVisible();quizScrollTo(next);void persist();}
 function quizStep(delta){const a=state.quizAttempt;if(!a)return;const {start,size}=quizPageRange();quizJump(start+delta*size);}
 function quizNextUnanswered(){const a=state.quizAttempt;if(!a)return;const n=a.questions.length;for(let k=1;k<=n;k++){const i=(state.quizIndex+k)%n;if(!a.answers?.[a.questions[i].id]?.selectedOptionId){quizJump(i);return;}}toast('Semua soal sudah dijawab. Periksa yang ditandai sebelum kirim.');}
-function quizRefreshVisible(){const a=state.quizAttempt;if(!a||state.route!=='quiz-player')return;const {answered,flagged,total}=quizCounts();const counter=$('[data-quiz-counter]');if(counter)counter.textContent=`${answered} / ${total} terjawab`;const flags=$('[data-quiz-flags]');if(flags)flags.textContent=`${flagged} ditandai`;const progress=$('[data-quiz-progress]');if(progress)progress.style.width=`${Math.round(answered/Math.max(1,total)*100)}%`;const sub=$('[data-quiz-submit-count]');if(sub)sub.textContent=`${answered} dari ${total} terjawab · ${flagged} ditandai`;const status=$('.quiz-save-indicator');if(status)status.textContent=state.quizSyncError?'Gagal menyimpan; pilih Ulangi simpan':state.quizPendingActions.length?`${state.quizPendingActions.length} perubahan menunggu cloud`:'Semua jawaban tersimpan';const retry=$('[data-quiz-action="retry-save"]');if(retry)retry.hidden=!state.quizSyncError;const submit=$('[data-quiz-action="submit"]');if(submit)submit.disabled=!!state.quizSyncError;for(const el of $$('.quiz-batch-question')){const q=a.questions[Number(el.dataset.questionIndex)],ans=a.answers?.[q.id]||{};for(const b of el.querySelectorAll('[data-quiz-action="answer"]')){const on=ans.selectedOptionId===b.dataset.option;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));const mark=b.querySelector('.quiz-selection');if(mark)mark.textContent=on?'✓':'';}const fl=el.querySelector('[data-quiz-action="flag"]');if(fl){fl.setAttribute('aria-pressed',String(!!ans.flagged));fl.textContent=ans.flagged?'⚑ Ditandai':'⚐ Tandai';}for(const b of el.querySelectorAll('[data-quiz-action="confidence"]')){const on=ans.confidence===Number(b.dataset.value);b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));}}for(const el of $$('.quiz-number')){const q=a.questions[Number(el.dataset.index)],ans=a.answers?.[q.id]||{};el.classList.toggle('answered',!!ans.selectedOptionId);el.classList.toggle('flagged',!!ans.flagged);el.classList.toggle('current',Number(el.dataset.index)===state.quizIndex);}}
+function quizRefreshVisible(){updateQuizSaveDialog();const a=state.quizAttempt;if(!a||state.route!=='quiz-player')return;const {answered,flagged,total}=quizCounts();const counter=$('[data-quiz-counter]');if(counter)counter.textContent=`${answered} / ${total} terjawab`;const flags=$('[data-quiz-flags]');if(flags)flags.textContent=`${flagged} ditandai`;const progress=$('[data-quiz-progress]');if(progress)progress.style.width=`${Math.round(answered/Math.max(1,total)*100)}%`;const sub=$('[data-quiz-submit-count]');if(sub)sub.textContent=`${answered} dari ${total} terjawab · ${flagged} ditandai`;const status=$('.quiz-save-indicator');if(status)status.textContent=quizSaveStatus();const retry=$('[data-quiz-action="retry-save"]');if(retry){retry.hidden=!state.quizSyncError;retry.disabled=!!quizSaveInFlight;}const submit=$('[data-quiz-action="submit"]');if(submit)submit.disabled=!!state.quizSyncError;for(const el of $$('.quiz-batch-question')){const q=a.questions[Number(el.dataset.questionIndex)],ans=a.answers?.[q.id]||{};for(const b of el.querySelectorAll('[data-quiz-action="answer"]')){const on=ans.selectedOptionId===b.dataset.option;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));const mark=b.querySelector('.quiz-selection');if(mark)mark.textContent=on?'✓':'';}const fl=el.querySelector('[data-quiz-action="flag"]');if(fl){fl.setAttribute('aria-pressed',String(!!ans.flagged));fl.textContent=ans.flagged?'⚑ Ditandai':'⚐ Tandai';}for(const b of el.querySelectorAll('[data-quiz-action="confidence"]')){const on=ans.confidence===Number(b.dataset.value);b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));}}for(const el of $$('.quiz-number')){const q=a.questions[Number(el.dataset.index)],ans=a.answers?.[q.id]||{};el.classList.toggle('answered',!!ans.selectedOptionId);el.classList.toggle('flagged',!!ans.flagged);el.classList.toggle('current',Number(el.dataset.index)===state.quizIndex);}}
 let quizSaveInFlight=null;
 let quizRetryTimer;
 let quizRetryDelay = 1500;
+let quizSaveDialogDismissed = false;
+
+function quizSaveStatus(){
+ if(state.quizSyncError==='local')return 'Gagal menyimpan di perangkat';
+ if(state.quizSyncError)return 'Gagal sinkronisasi jawaban';
+ if(state.quizPendingActions.length){
+  const target=state.backend==='local'?'disimpan':'disinkronkan';
+  return `${state.quizPendingActions.length} perubahan menunggu ${target}`;
+ }
+ return 'Semua jawaban tersimpan';
+}
+function updateQuizSaveDialog(){
+ if(!quizSaveDialog)return;
+ if(!state.quizSyncError)quizSaveDialogDismissed=false;
+ if(!state.quizSyncError||state.route!=='quiz-player'){
+  if(quizSaveDialog.open)quizSaveDialog.close();
+  return;
+ }
+ if(quizSaveDialogDismissed)return;
+ const local=state.quizSyncError==='local';
+ $('#quizSaveTitle').textContent=local?'Jawaban gagal disimpan':'Jawaban gagal disinkronkan';
+ $('#quizSaveMessage').textContent=local
+  ?'Jawaban masih ada di layar ini. Biarkan halaman tetap terbuka, lalu pilih Ulangi simpan.'
+  :'Jawaban masih menunggu sinkronisasi. Periksa koneksi lalu pilih Ulangi simpan.';
+ quizSaveRetry.disabled=!!quizSaveInFlight;
+ quizSaveRetry.textContent=quizSaveInFlight?'Menyimpan…':'Ulangi simpan';
+ if(!quizSaveDialog.open)quizSaveDialog.showModal();
+}
+function dismissQuizSaveDialog(){
+ quizSaveDialogDismissed=true;
+ quizSaveDialog.close();
+}
+async function retryQuizSave(){
+ quizSaveDialogDismissed=false;
+ await quizFlushPending();
+}
+async function persistQuizProgress(){
+ try{await persist();return true;}
+ catch{
+  state.quizSyncError='local';
+  quizRefreshVisible();
+  return false;
+ }
+}
 function scheduleQuizRetry(error){
  const transient = /network|fetch|connection|disconnect|timed? ?out|timeout|offline|rate limit|too many requests|temporar|gateway|HTTP (408|429|5[0-9]{2})/i.test(error.message);
  if(!transient || navigator.onLine === false) return;
@@ -890,54 +935,79 @@ function acceptRemoteQuizReset(previous, latest){
  clearTimeout(quizRetryTimer);
  return true;
 }
-async function quizFlushPending(){if(quizSaveInFlight)return quizSaveInFlight;const a=state.quizAttempt;if(!a)return;quizSaveInFlight=(async()=>{while(state.quizPendingActions.length){const job=state.quizPendingActions[0];if(job.attemptId!==a.attemptId){state.quizSyncError='Terdapat perubahan dari sesi lain yang belum tersinkronisasi';break;}try{
- let count=1,res;
- if(state.backend==='local'){
-  const saved=await quizCall('answer',{...job,expectedRevision:a.revision});
-  res={revision:saved.revision,answers:[{questionId:job.questionId,answer:saved.answer}]};
- }else{
-  const operationId=job.operationId||uuid();
-  const batch=[];
-  for(const queued of state.quizPendingActions){
-   if(batch.length===20||queued.attemptId!==a.attemptId||queued.operationId!==job.operationId)break;
-   batch.push(queued);
+async function quizFlushPending(){
+ if(quizSaveInFlight)return quizSaveInFlight;
+ const a=state.quizAttempt;
+ if(!a||(!state.quizPendingActions.length&&!state.quizSyncError))return;
+ quizSaveInFlight=(async()=>{
+  if(!state.quizPendingActions.length){
+   if(await persistQuizProgress()&&!state.quizPendingActions.length)state.quizSyncError=null;
   }
-  for(const entry of batch)entry.operationId=operationId;
-  await persist();
-  const unique=new Map(batch.map(entry=>[entry.questionId,entry]));
-  const changes=[...unique.values()].map(({questionId,selectedOptionId,flagged,confidence})=>({questionId,selectedOptionId,flagged,confidence}));
-  res=await quizCall('answers',{attemptId:a.attemptId,operationId,changes,expectedRevision:a.revision});
-  count=batch.length;
- }
- if(!Number.isInteger(res?.revision))throw Error('Connection interrupted before save confirmation');
- a.revision=res.revision;
- for(const {questionId,answer} of res.answers)if(a.answers[questionId])a.answers[questionId].answeredAt=answer.answeredAt;
- clearTimeout(quizRetryTimer);quizRetryDelay=1500;
- state.quizPendingActions.splice(0,count);
- state.quizSyncError=null;await persist();quizRefreshVisible();}catch(err){
- if(/revision changed/i.test(err.message)){
-  try{
-   const latest=await quizCall('getAttempt',{attemptId:a.attemptId});
-   if(acceptRemoteQuizReset(a,latest)){
-    await persist();
-    render();
-    toast('Progres sesi telah direset.');
+  while(state.quizPendingActions.length){
+   const job=state.quizPendingActions[0];
+   if(job.attemptId!==a.attemptId){
+    state.quizSyncError='sync';
     break;
    }
-  }catch(refreshError){err=refreshError;}
- }
- if(/Quiz attempt not found/i.test(err.message)){
-  state.quizPendingActions=state.quizPendingActions.filter(item=>item.attemptId!==a.attemptId);
-  state.quizAttempts=state.quizAttempts.filter(item=>item.attemptId!==a.attemptId);
-  state.quizAttempt=null;
-  state.quizSyncError=null;
-  clearTimeout(quizRetryTimer);
-  if(state.route==='quiz-player')navigate('quiz');
-  toast('Sesi ini sudah tidak tersedia.');
-  await persist();
-  break;
- }
- state.quizSyncError=err.message||String(err);await persist();quizRefreshVisible();scheduleQuizRetry(err);break;}}})().finally(()=>{quizSaveInFlight=null;quizRefreshVisible();});return quizSaveInFlight;}
+   try{
+    let count=1,res;
+    if(state.backend==='local'){
+     const saved=await quizCall('answer',{...job,expectedRevision:a.revision});
+     res={revision:saved.revision,answers:[{questionId:job.questionId,answer:saved.answer}]};
+    }else{
+     const operationId=job.operationId||uuid();
+     const batch=[];
+     for(const queued of state.quizPendingActions){
+      if(batch.length===20||queued.attemptId!==a.attemptId||queued.operationId!==job.operationId)break;
+      batch.push(queued);
+     }
+     for(const entry of batch)entry.operationId=operationId;
+     if(!await persistQuizProgress())break;
+     const unique=new Map(batch.map(entry=>[entry.questionId,entry]));
+     const changes=[...unique.values()].map(({questionId,selectedOptionId,flagged,confidence})=>({questionId,selectedOptionId,flagged,confidence}));
+     res=await quizCall('answers',{attemptId:a.attemptId,operationId,changes,expectedRevision:a.revision});
+     count=batch.length;
+    }
+    if(!Number.isInteger(res?.revision)||!Array.isArray(res.answers))throw Error('Connection interrupted before save confirmation');
+    a.revision=res.revision;
+    for(const {questionId,answer} of res.answers)if(a.answers[questionId])a.answers[questionId].answeredAt=answer.answeredAt;
+    clearTimeout(quizRetryTimer);quizRetryDelay=1500;
+    state.quizPendingActions.splice(0,count);
+    if(!await persistQuizProgress())break;
+    if(!state.quizPendingActions.length)state.quizSyncError=null;
+    quizRefreshVisible();
+   }catch(err){
+    if(/revision changed/i.test(err.message)){
+     try{
+      const latest=await quizCall('getAttempt',{attemptId:a.attemptId});
+      if(acceptRemoteQuizReset(a,latest)){
+       if(await persistQuizProgress())toast('Progres sesi telah direset.');
+       render();
+       break;
+      }
+     }catch(refreshError){err=refreshError;}
+    }
+    if(/Quiz attempt not found/i.test(err.message)){
+     state.quizPendingActions=state.quizPendingActions.filter(item=>item.attemptId!==a.attemptId);
+     state.quizAttempts=state.quizAttempts.filter(item=>item.attemptId!==a.attemptId);
+     state.quizAttempt=null;
+     state.quizSyncError=null;
+     clearTimeout(quizRetryTimer);
+     if(state.route==='quiz-player')navigate('quiz');
+     toast('Sesi ini sudah tidak tersedia.');
+     await persist();
+     break;
+    }
+    state.quizSyncError=state.backend==='local'?'local':'sync';
+    quizRefreshVisible();
+    if(state.backend!=='local')scheduleQuizRetry(err);
+    break;
+   }
+  }
+ })().finally(()=>{quizSaveInFlight=null;quizRefreshVisible();});
+ quizRefreshVisible();
+ return quizSaveInFlight;
+}
 function lastSavedQuizIndex(attempt){
  const pending = state.quizPendingActions.filter(job=>job.attemptId===attempt.attemptId).at(-1);
  if(pending){
@@ -952,13 +1022,20 @@ function lastSavedQuizIndex(attempt){
  });
  return index;
 }
-async function quizOpenAttempt(id){if(quizSaveInFlight)await quizSaveInFlight;if(state.quizPendingActions.length&&state.quizAttempt?.attemptId!==id)throw Error('Ada jawaban belum tersimpan; ulangi simpan dahulu');const attempt=await quizCall('getAttempt',{attemptId:id});if(attempt.status==='submitted'){state.quizResult=await quizCall('analysis',{attemptId:id,offset:0,limit:20});state.quizResultPage=0;navigate('quiz-result');}else{acceptRemoteQuizReset(state.quizAttempt,attempt);if(state.quizPendingActions.length&&state.quizAttempt?.attemptId===id){for(const [qid,answer] of Object.entries(state.quizAttempt.answers||{}))if(state.quizPendingActions.some(j=>j.questionId===qid))attempt.answers[qid]=answer;}state.quizAttempt=attempt;state.quizIndex=lastSavedQuizIndex(attempt);navigate('quiz-player');quizScrollTo(state.quizIndex,'instant');if(state.quizPendingActions.length)void quizFlushPending();}await persist();}
-async function quizStart(setId){if(state.quizBusy)return;if(state.quizPendingActions.length)throw Error('Selesaikan sinkronisasi jawaban sesi sebelumnya dahulu');
+async function quizOpenAttempt(id){if(quizSaveInFlight)await quizSaveInFlight;
+ if(state.quizSyncError||state.quizPendingActions.length){
+  if(state.quizAttempt?.attemptId!==id)throw Error('Ada jawaban belum tersimpan; ulangi simpan dahulu');
+  if(state.quizSyncError==='local'&&!state.quizPendingActions.length){
+   navigate('quiz-player');quizScrollTo(state.quizIndex,'instant');void quizFlushPending();return;
+  }
+ }
+ const attempt=await quizCall('getAttempt',{attemptId:id});if(attempt.status==='submitted'){state.quizResult=await quizCall('analysis',{attemptId:id,offset:0,limit:20});state.quizResultPage=0;navigate('quiz-result');}else{acceptRemoteQuizReset(state.quizAttempt,attempt);if(state.quizPendingActions.length&&state.quizAttempt?.attemptId===id){for(const [qid,answer] of Object.entries(state.quizAttempt.answers||{}))if(state.quizPendingActions.some(j=>j.questionId===qid))attempt.answers[qid]=answer;}state.quizAttempt=attempt;state.quizIndex=lastSavedQuizIndex(attempt);navigate('quiz-player');quizScrollTo(state.quizIndex,'instant');if(state.quizPendingActions.length)void quizFlushPending();}await persist();}
+async function quizStart(setId){if(state.quizBusy)return;if(state.quizSyncError||state.quizPendingActions.length)throw Error('Selesaikan sinkronisasi jawaban sesi sebelumnya dahulu');
  const range=document.querySelector(`.quiz-range-select[data-quiz-id="${CSS.escape(setId)}"]`)?.value||'all';
  const [offset,count]=range==='all'?[null,null]:range.split(':').map(Number);
  const rangeArgs=range==='all'?{}:{questionOffset:offset,questionLimit:count};
  state.quizBusy=true;try{const attempt=await quizCall('start',{quizId:setId,operationId:uuid(),shuffleQuestions:false,shuffleOptions:true,...rangeArgs});state.quizAttempt=attempt;state.quizIndex=0;await quizUpdateSnapshot();state.quizBusy=false;navigate('quiz-player');await persist();}finally{state.quizBusy=false;}}
-async function quizAnswer(selected,flagOnly=false,confidenceOnly=null,index=state.quizIndex){const a=state.quizAttempt;if(!a||state.quizBusy||a.status!=='in_progress')return;const q=a.questions[index];if(!q)return;if(q.requiresImage&&(!q.imageAssetId||!mediaSrc(q.imageAssetId)||state.quizBrokenImages.has(q.imageAssetId)))return;const old=a.answers?.[q.id]||{};const next=flagOnly||confidenceOnly!==null?old.selectedOptionId??null:selected;const payload={attemptId:a.attemptId,questionId:q.id,selectedOptionId:next,flagged:flagOnly?!old.flagged:!!old.flagged,confidence:confidenceOnly??old.confidence??null};a.answers??={};a.answers[q.id]={...old,...payload};state.quizIndex=index;state.quizPendingActions.push(payload);quizRefreshVisible();await persist();if(!state.quizSyncError)void quizFlushPending();}
+async function quizAnswer(selected,flagOnly=false,confidenceOnly=null,index=state.quizIndex){const a=state.quizAttempt;if(!a||state.quizBusy||a.status!=='in_progress')return;const q=a.questions[index];if(!q)return;if(q.requiresImage&&(!q.imageAssetId||!mediaSrc(q.imageAssetId)||state.quizBrokenImages.has(q.imageAssetId)))return;const old=a.answers?.[q.id]||{};const next=flagOnly||confidenceOnly!==null?old.selectedOptionId??null:selected;const payload={attemptId:a.attemptId,questionId:q.id,selectedOptionId:next,flagged:flagOnly?!old.flagged:!!old.flagged,confidence:confidenceOnly??old.confidence??null};a.answers??={};a.answers[q.id]={...old,...payload};state.quizIndex=index;state.quizPendingActions.push(payload);quizRefreshVisible();if(await persistQuizProgress()&&!state.quizSyncError)void quizFlushPending();}
 function confirmQuizReset(){
  const attempt = state.quizAttempt;
  if(!attempt || state.quizBusy) return;
@@ -975,7 +1052,7 @@ function confirmQuizReset(){
   $('#cancelReset').disabled = true;
   try {
    await quizFlushPending();
-   if(state.quizPendingActions.length) throw Error('Sambungkan kembali untuk menyelesaikan reset.');
+   if(state.quizSyncError||state.quizPendingActions.length) throw Error('Simpan jawaban sebelum mereset sesi.');
    const result = await quizCall('reset',{attemptId:attempt.attemptId,expectedRevision:attempt.revision});
    if(result?.revision !== attempt.revision+1) throw Error('Konfirmasi reset belum diterima. Coba lagi.');
    attempt.revision = result.revision;
@@ -1031,7 +1108,7 @@ async function handleQuizAction(node){const action=node.dataset.quizAction,id=no
  await loadQuizAnalysis(state.quizResult.summary.attemptId,state.quizResultPage);window.scrollTo?.({top:0,behavior:'instant'});return;
  }
  if(action==='reset'){confirmQuizReset();return;}
- if(action==='prev'){quizStep(-1);return;}if(action==='next'){quizStep(1);return;}if(action==='jump'){quizJump(index);return;}if(action==='next-unanswered'){quizNextUnanswered();return;}if(action==='retry-save'){state.quizSyncError=null;await quizFlushPending();render();return;}
+ if(action==='prev'){quizStep(-1);return;}if(action==='next'){quizStep(1);return;}if(action==='jump'){quizJump(index);return;}if(action==='next-unanswered'){quizNextUnanswered();return;}if(action==='retry-save'){await retryQuizSave();return;}
  if(action==='leave'){navigate('quiz');await persist();return;}if(action==='answer'){await quizAnswer(node.dataset.option,false,null,index);return;}if(action==='flag'){await quizAnswer(null,true,null,index);return;}if(action==='confidence'){await quizAnswer(null,false,Number(node.dataset.value),index);return;}if(action==='submit'){await quizSubmit();return;}if(action==='discuss'){await quizDiscuss(id);return;}}
 
 document.addEventListener('change',e=>{if(e.target.id==='quizBatchSize'){const count=Number(e.target.value);if(![10,20,50].includes(count))return;state.quizPageSize=count;render();void persist();}});
@@ -1077,6 +1154,7 @@ window.addEventListener('hashchange',()=>{if(state.initialized&&state.route!==lo
 window.addEventListener('online',()=>{void flushQueue();for(const j of canvasJournals.values())void j.retry();});
 document.addEventListener('visibilitychange',()=>{const s=state.session;if(!s||!s.clock||s.flipped||!playerTimerEnabled(s))return;if(document.hidden||state.modal)s.clock.pause(clockMs());else s.clock.resume(clockMs());});
 window.addEventListener('keydown',e=>{
+ if(quizSaveDialog?.open)return;
  if(state.modal){if(e.key==='Escape')closeModal();return;}
  if(state.route==='quiz-player'&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();quizStep(e.key==='ArrowLeft'?-1:1);return;}
  if(state.route!=='player')return;
@@ -1088,5 +1166,8 @@ window.addEventListener('keydown',e=>{
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();if(state.session?.flipped&&hasDeepPages(playerCard()))moveDeepPage(e.key==='ArrowLeft'?-1:1);else void rate(e.key==='ArrowLeft'?0:3);return;}
  if(state.session?.flipped&&/^[1-4]$/.test(e.key)){e.preventDefault();void rate(Number(e.key)-1);}
 });
+$('#quizSaveDismiss')?.addEventListener('click',dismissQuizSaveDialog);
+quizSaveDialog?.addEventListener('cancel',e=>{e.preventDefault();dismissQuizSaveDialog();});
+quizSaveRetry?.addEventListener('click',()=>void retryQuizSave());
 try{if(location.protocol==='https:'&&window.top===window&&'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});}catch{}
 void initialize();
